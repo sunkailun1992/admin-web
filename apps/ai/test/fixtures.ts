@@ -84,7 +84,7 @@ export const config = () => ({
   id: 'config-1',
   platform: 'platform-1',
   name: '合成私有存储',
-  provider: 'MINIO',
+  provider: 'S3_COMPATIBLE',
   endpoint: 'https://storage.example.invalid',
   bucket: 'synthetic-bucket',
   region: null as string | null,
@@ -114,8 +114,8 @@ export const settings = () => ({
 export const capabilities = () => ({
   providers: [
     {
-      code: 'MINIO',
-      label: 'MinIO',
+      code: 'S3_COMPATIBLE',
+      label: 'S3 兼容存储',
       availability: 'AVAILABLE',
       endpointRequired: true,
       regionRequired: false,

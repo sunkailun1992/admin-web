@@ -402,7 +402,7 @@ test('creating a configuration sends the provider location and paired credential
     body: {
       requestId: expect.stringMatching(UUID),
       name: '合成新存储',
-      provider: 'MINIO',
+      provider: 'S3_COMPATIBLE',
       endpoint: 'https://storage.example.invalid',
       bucket: 'synthetic-new',
       uploadEnabled: true,

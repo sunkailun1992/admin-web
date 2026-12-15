@@ -75,10 +75,15 @@ const rejected = (status: number, failureCode?: string) =>
   });
 
 test('global default choices include eligible providers outside the filtered table and first option page', async () => {
-  const query = { page: 2, size: 20, search: '私有', provider: 'MINIO' };
+  const query = {
+    page: 2,
+    size: 20,
+    search: '私有',
+    provider: 'S3_COMPATIBLE',
+  };
   const signal = new AbortController().signal;
   const calls: ListQuery[] = [];
-  const minio = config();
+  const s3Compatible = config();
   const oss = {
     ...config(),
     id: 'oss-config',
@@ -94,7 +99,7 @@ test('global default choices include eligible providers outside the filtered tab
     provider: 'TENCENT_COS',
   };
   const firstOptionsPage = [
-    minio,
+    s3Compatible,
     oss,
     ...Array.from({ length: 98 }, (_, index) => ({
       ...config(),
@@ -111,7 +116,7 @@ test('global default choices include eligible providers outside the filtered tab
       list: async (parameters: ListQuery, options: CallOptions) => {
         expect(options.signal).toBe(signal);
         calls.push({ ...parameters });
-        if (parameters.provider === 'MINIO')
+        if (parameters.provider === 'S3_COMPATIBLE')
           return { items: [], page: 2, size: 20, total: 1 };
         return {
           items: parameters.page === 1 ? firstOptionsPage : [cos],
@@ -125,7 +130,7 @@ test('global default choices include eligible providers outside the filtered tab
     },
   );
   expect(result.defaultPlatforms.map((entry) => ({ ...entry }))).toStrictEqual([
-    { platform: minio.platform, name: minio.name },
+    { platform: s3Compatible.platform, name: s3Compatible.name },
     { platform: oss.platform, name: oss.name },
     { platform: cos.platform, name: cos.name },
   ]);
@@ -138,7 +143,7 @@ test('global default choices include eligible providers outside the filtered tab
 });
 
 test('switching to a global choice outside the table reads back the authoritative default and version', async () => {
-  const query = { page: 2, size: 20, provider: 'MINIO' as const };
+  const query = { page: 2, size: 20, provider: 'S3_COMPATIBLE' as const };
   const cos = {
     ...config(),
     id: 'cos-config',
@@ -158,7 +163,7 @@ test('switching to a global choice outside the table reads back the authoritativ
     read: (parameters: ListQuery, options: CallOptions) =>
       readStorageSnapshot(parameters, options, {
         list: async (listQuery: ListQuery) => {
-          if (listQuery.provider === 'MINIO') {
+          if (listQuery.provider === 'S3_COMPATIBLE') {
             tableReads.push({ ...listQuery });
             return { items: [], page: 2, size: 20, total: 1 };
           }
@@ -294,7 +299,7 @@ test('KEEP omits both credential fields and update payload cannot relocate exist
 test('create payload follows provider capability, paired credentials and COS endpoint exception', () => {
   const values = {
     name: '合成',
-    provider: 'MINIO',
+    provider: 'S3_COMPATIBLE',
     endpoint: 'https://storage.example.invalid',
     bucket: 'synthetic',
     uploadEnabled: true,
@@ -1060,4 +1065,38 @@ test('a storage list keeps at most one page of 100 rows', () => {
       ),
     }),
   ).toThrow(/INVALID_STORAGE_LIST/);
+});
+
+// MinIO 类型已删（1.2.7，随 ai 2.1.5）：NAS 上的服务端换成了 RustFS，按 S3 兼容配置。
+test('STORAGE_PROVIDERS has no MINIO', () => {
+  expect([...model.STORAGE_PROVIDERS]).toEqual([
+    'ALIYUN_OSS',
+    'TENCENT_COS',
+    'S3_COMPATIBLE',
+  ]);
+});
+
+test('decodeStorageCapabilities drops MINIO from an older ai', () => {
+  const entry = (code: string) => ({
+    ...capabilities().providers[0],
+    code,
+    label: code,
+  });
+  const decoded = model.decodeStorageCapabilities({
+    ...capabilities(),
+    providers: ['MINIO', 'ALIYUN_OSS', 'TENCENT_COS', 'S3_COMPATIBLE'].map(
+      entry,
+    ),
+  });
+  expect(decoded.providers.map((provider) => provider.code)).toEqual([
+    'ALIYUN_OSS',
+    'TENCENT_COS',
+    'S3_COMPATIBLE',
+  ]);
+});
+
+test('decodeStorageConfiguration rejects MINIO', () => {
+  expect(() =>
+    model.decodeStorageConfiguration({ ...config(), provider: 'MINIO' }),
+  ).toThrow('INVALID_STORAGE_PROVIDER');
 });

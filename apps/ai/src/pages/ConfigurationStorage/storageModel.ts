@@ -23,7 +23,6 @@ import type {
 // 写请求按供应商能力与版本组装；每次变更带一次性请求标识，结果未知时只按同一标识查回，从不重发。
 
 export const STORAGE_PROVIDERS = [
-  'MINIO',
   'ALIYUN_OSS',
   'TENCENT_COS',
   'S3_COMPATIBLE',

@@ -56,8 +56,7 @@ export type ModelControlPlaneVO = {
   taskBindings: ModelTaskBinding[];
 };
 
-export type StorageProvider =
-  'MINIO' | 'ALIYUN_OSS' | 'TENCENT_COS' | 'S3_COMPATIBLE';
+export type StorageProvider = 'ALIYUN_OSS' | 'TENCENT_COS' | 'S3_COMPATIBLE';
 
 export type StorageOperationStatus =
   'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'UNKNOWN';
