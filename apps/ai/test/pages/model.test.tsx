@@ -93,6 +93,8 @@ test('a platform administrator changes the route only after explicit confirmatio
     screen.getByRole('option', { name: 'DeepSeek（当前默认）' }),
   ).toHaveAttribute('aria-disabled', 'true');
   await user.click(screen.getByRole('option', { name: '通义千问' }));
+  // 选中后按钮由重新渲染启用；机器忙时渲染会晚于下一次点击（按钮禁用时带 pointer-events: none），先等它启用。
+  await waitFor(() => expect(confirm).toBeEnabled());
   await user.click(confirm);
   const dialog = await screen.findByRole('alertdialog', {
     name: '更改全局默认路由？',
