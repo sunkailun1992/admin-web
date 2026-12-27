@@ -186,7 +186,7 @@ bash scripts/check-secrets.sh
 ```
 
 - 改子应用接入、共享单例或构建配置时加跑 `pnpm test:deploy`；改生成器模板时加跑 `pnpm test:generator`。
-- 前端测试分层以 `TESTING_SPEC.md` 为准；单元、组件和页面测试不访问真实后端，真实网关一组只连接 test 环境。
+- 前端测试分层以 `TESTING_SPEC.md` 为准；单元、组件和页面测试不访问真实后端，真实网关一组只由维护者本机的全链路脚本运行。
 - 修改登录、路由、权限、请求拦截后必须本地打开页面验证。
 - 提交前检查：
 

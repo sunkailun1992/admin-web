@@ -1,19 +1,15 @@
-// 浏览器测试用的预览服务：先起四个子应用（8201–8204），都能访问后再起主应用；本进程结束时一并结束子进程。
-// 构建由调用方先做（pnpm build）。主应用缺省在 8001；真实网关一组带 --shell-port 8000（Keycloak 登记的回调地址在 8000）。
+// 浏览器测试用的预览服务：先起各子应用（名称与端口取自 apps/shell/preview-ports.json），都能访问后再起主应用；
+// 本进程结束时一并结束子进程。构建由调用方先做（pnpm build）。主应用缺省在 8001；真实网关一组带
+// --shell-port 8000（Keycloak 登记的回调地址在 8000）。
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
+import previewPorts from '../apps/shell/preview-ports.json' with { type: 'json' };
 
 const { values } = parseArgs({
   options: { 'shell-port': { type: 'string' } },
 });
 const shellPort = values['shell-port'];
 
-const REMOTES = [
-  ['system', 8201],
-  ['message', 8202],
-  ['ai', 8203],
-  ['rag', 8204],
-];
 const children = [];
 
 function serve(name, port) {
@@ -51,6 +47,6 @@ function stop(code = 0) {
 process.on('SIGINT', () => stop());
 process.on('SIGTERM', () => stop());
 
-for (const [name] of REMOTES) serve(name);
-await Promise.all(REMOTES.map(([, port]) => ready(port)));
+for (const name of Object.keys(previewPorts)) serve(name);
+await Promise.all(Object.values(previewPorts).map(ready));
 serve('shell', shellPort);

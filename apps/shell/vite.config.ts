@@ -7,6 +7,7 @@ import {
   type Plugin,
   type ProxyOptions,
 } from 'vite';
+import previewPorts from './preview-ports.json' with { type: 'json' };
 import { parseRegistry } from './src/remotes/registry.ts';
 
 /**
@@ -42,12 +43,12 @@ function appsRegistry(): Plugin {
   };
 }
 
-/** 各子应用的预览端口，与它们 vite.config.ts 的 previewPort 一致。 */
-const PREVIEW_PORTS = { system: 8201, message: 8202, ai: 8203, rag: 8204 };
-
-/** 预览时把 /remotes/<名称>/ 转给对应的子应用，和部署后由反向代理转发一样，用的是同一份构建产物。 */
+/**
+ * 预览时把 /remotes/<名称>/ 转给对应的子应用，和部署后由反向代理转发一样，用的是同一份构建产物。
+ * 端口写在 preview-ports.json，与各子应用 vite.config.ts 的 previewPort 一致，浏览器测试也按它起预览服务。
+ */
 const remotesProxy: Record<string, ProxyOptions> = Object.fromEntries(
-  Object.entries(PREVIEW_PORTS).map(([name, port]) => [
+  Object.entries(previewPorts).map(([name, port]) => [
     `/remotes/${name}/`,
     {
       target: `http://localhost:${port}`,

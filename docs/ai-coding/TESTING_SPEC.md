@@ -20,7 +20,7 @@
 | 页面测试 | 列表、表单、弹层、按钮权限、错误提示、请求参数 | Vitest 浏览器模式（Playwright 驱动 Chromium）+ Testing Library + MSW（Service Worker） | 否 |
 | 物料测试 | 业务组件行为；每个 Storybook 故事的交互与无障碍检查 | Vitest 浏览器模式、Storybook Vitest 插件 | 否 |
 | 浏览器测试（固定数据） | 主应用与四个子应用一起：每个菜单页与它的弹层打开时控制台干净、没有漏拦截的接口；深链接、账户菜单、登录失败页、语言与主题、切换租户、权限、子应用不可用、图谱 | Playwright（`e2e/mock`，接口按 `e2e/fixtures` 回） | 否 |
-| 仓库脚本测试 | 工作区约定：开发服务与 Storybook 先构建依赖的包（新克隆后主题样式才解析得到）等 | Node 内置测试运行器（`scripts/test/`，`pnpm test:repo`） | 否 |
+| 仓库脚本测试 | 工作区约定：开发服务与 Storybook 先构建依赖的包（新克隆后主题样式才解析得到）、子应用在 `apps/shell` 的三份登记齐全等 | Node 内置测试运行器（`scripts/test/`，`pnpm test:repo`） | 否 |
 | 独立部署验证 | 只重建一个子应用（改它的一条文案与版本号），主应用不变也用上新版 | `pnpm test:deploy` | 否 |
 | 浏览器测试（真实网关） | 登录、每个菜单页无错误警告与 5xx、部门新建后删除、登录失败页、退出后会话失效 | Playwright（`e2e/live`） | 是，只由维护者本机的全链路脚本运行 |
 
@@ -64,7 +64,7 @@ bash scripts/check-secrets.sh
 ## Service/API 测试规则
 
 - 用户中心 `/auth/**` 直接请求同路径网关，不额外追加 `/user`；RAG 文档、检索和图谱接口用 `/api/rag/**`，不得重复追加 `/rag`。请求契约测试直接执行真实 service，只用 MSW 替换网络。
-- `@admin-web/api` 的客户端测试必须验证会话请求头（不带 `Authorization`；`X-Requested-With`、写请求的 `X-XSRF-TOKEN`、`X-Tenant-Id`）与 `X-Release-Version`、`X-Traffic-Lane` 等灰度头的传递规则，以及 401、业务失败、HTTP 错误的处理。
+- `@admin-web/api` 的客户端测试必须验证会话请求头（不带 `Authorization`；`X-Requested-With`、写请求的 `X-XSRF-TOKEN`、`X-Tenant-Id`）与 `X-Release-Version`、`X-Traffic-Lane` 等辨认构建的头的传递规则，以及 401、业务失败、HTTP 错误的处理。
 - 列表查询必须验证分页、搜索、排序字段和字段白名单参数。
 - 新增和编辑请求必须验证请求体不携带前端临时字段；编辑请求必须携带后端乐观锁 `version`。
 - MSW 对没有处理器的请求报错（`onUnhandledFrame: 'error'`）；不打 `localhost:7100` 或任何真实网关。

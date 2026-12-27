@@ -7,7 +7,7 @@ export const ENV_PREFIX = 'VITE_';
 export const DEFAULT_GATEWAY_URL = 'http://localhost:7100';
 
 /**
- * 网关地址只给代理用，不进浏览器：从 .env.<mode> 与进程环境读 ADMIN_WEB_GATEWAY_URL，
+ * 网关地址只给代理用，不进浏览器：从 .env、.env.local 与进程环境读 ADMIN_WEB_GATEWAY_URL，
  * 不经 define，也不带 VITE_ 前缀。
  */
 export function readGatewayUrl(mode: string, envDir: string): string {

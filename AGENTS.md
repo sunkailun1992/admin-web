@@ -138,7 +138,7 @@ src/main/resources/db/migration
 X-Requested-With: XMLHttpRequest    # 未登录时网关回 401 JSON
 X-XSRF-TOKEN: <XSRF-TOKEN Cookie>   # 写请求
 X-Tenant-Id: <选中的租户>            # 能否访问由 user 核对
-X-Release-Version / X-Traffic-Lane  # 灰度头，取本应用构建时的 VITE_* 变量
+X-Release-Version / X-Traffic-Lane  # 辨认是哪一次构建，取本应用构建时的 VITE_* 变量；网关收到就删，选不了灰度
 ```
 
 任何请求 401 都整页跳网关登录入口；本地存储只放选中的租户与个人界面偏好（语言、主题），不放令牌。

@@ -11,11 +11,12 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import previewPorts from '../apps/shell/preview-ports.json' with { type: 'json' };
 import { prepare, settled } from '../e2e/support/setup.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shellDist = join(root, 'apps/shell/dist');
-const ports = [8001, 8201, 8202, 8203, 8204];
+const ports = [8001, ...Object.values(previewPorts)];
 const version = `verify-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}`;
 // system 自己的文案（随子应用上线，不在共享的 @admin-web/i18n 里）。
 const systemTexts = join(root, 'apps/system/src/locales/zh-CN.json');

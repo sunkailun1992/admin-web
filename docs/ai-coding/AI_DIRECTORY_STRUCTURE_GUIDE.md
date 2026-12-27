@@ -43,6 +43,7 @@
 | `apps/<应用>/src/dev` | 只在开发时用的单独运行外壳。 |
 | `apps/<应用>/test/unit`、`test/pages` | jsdom 单元测试；真实浏览器里的页面测试。 |
 | `apps/shell/apps.json`、`apps.dev.json` | 子应用清单（运行时配置）：前一份写进产物，后一份只给开发服务器。 |
+| `apps/shell/preview-ports.json` | 各子应用的预览端口：预览代理、浏览器测试与独立部署验证共用。 |
 
 共享包职责：
 
@@ -59,7 +60,7 @@
 ## 目录规则
 
 - 新增页面放 `apps/<子应用>/src/pages/<页面>`，同时在该子应用的 `src/routes.tsx` 加路由与菜单（`labelKey`、`access`、分组），在它的 `src/locales` 加文案、需要时在 `src/access.ts` 加权限规则，并同步 README 业务范围。
-- 新增业务域优先新建子应用（`pnpm turbo gen remote`），在 `apps/shell` 的两份子应用清单登记，不把不相关的域塞进现有子应用。
+- 新增业务域优先新建子应用（`pnpm turbo gen remote`），在 `apps/shell` 的两份子应用清单与 `preview-ports.json` 登记，不把不相关的域塞进现有子应用。
 - 新增接口放所属应用的 `src/services`，页面不直接拼 `fetch`、`axios` 或裸 URL；多个应用都要用的类型进共享包。
 - 只服务单个页面的组件放页面目录内；同一应用多个页面复用的放应用内公共目录（如 `src/components`）；跨应用复用的进 `packages/ui`（带故事与测试），不在应用之间复制或互相引用源码。
 - 共享包只从入口引用（`@admin-web/ui`、`@admin-web/auth` 等），不深层引用 `src`；子应用之间只经 Module Federation 暴露的入口往来（ESLint 拦截）。

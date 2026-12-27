@@ -49,7 +49,7 @@ docs/ai-coding/
 - 分支命名、短分支生命周期、release/hotfix、tag 和分支清理按 `BRANCHING_SPEC.md` 处理。
 - 环境、Nacos namespace、Java profile 和前端网关地址边界按 `ENVIRONMENT_CONFIG_SPEC.md` 处理。
 - 项目版本、公共包依赖和后端 Java 新项目基础坐标按 `VERSIONING_SPEC.md` 处理；纯 AI 规范或 README 改动不提升制品版本。根 `package.json` 与五个应用同号，共享包固定 `0.0.0` 且不发布。
-- 前端测试按 `TESTING_SPEC.md` 分层；单元、组件和页面测试隔离真实接口，真实网关一组只连接 test 环境。
+- 前端测试按 `TESTING_SPEC.md` 分层；单元、组件和页面测试隔离真实接口，真实网关一组只由维护者本机的全链路脚本运行。
 - 页面放各应用的 `src/pages`，接口放 `src/services`，路由与菜单在子应用的 `src/routes.tsx`；跨应用复用的组件进 `packages/ui`，不在应用之间复制。
 - 构建产物与缓存目录不得提交，例如 `dist/`、`.turbo/`、`node_modules/`、`storybook-static/`、`e2e-out/`、`packages/ui/public/r/`。
 - 前端权限和展示不能替代后端鉴权、租户隔离、字段级授权和数据权限。
