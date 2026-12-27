@@ -7,7 +7,6 @@ import {
 } from '@playwright/test';
 import { watchConsole, type ConsoleProblem } from '../support/console.ts';
 import { MENU_PAGES } from '../support/pages.ts';
-import { serveRemotes } from '../support/remotes.ts';
 
 // 经真实网关与 Keycloak 的一组（照 1.2.3 的用例）：只经 run_chain_verify.py --admin-web-e2e 运行，
 // 账号口令从环境变量来，不落盘、不打印。登录状态只留在这个浏览器上下文里，不写 storageState 文件。
@@ -74,8 +73,6 @@ test.describe.serial('经真实网关与 Keycloak', () => {
       );
     context = await browser.newContext();
     page = await context.newPage();
-    // 子应用清单指向本机预览端口（与固定数据一组相同）。
-    await serveRemotes(page);
     problems = watchConsole(page);
     page.on('response', (response) => {
       if (response.status() >= 500)

@@ -1,5 +1,5 @@
 // 独立部署验证：只重建一个子应用、主应用不动，运行中的主应用就用上新版子应用。
-//   1. 全部按开发配置构建，记下主应用 dist 的哈希；
+//   1. 全部构建，记下主应用 dist 的哈希；
 //   2. 改 system 自己的一条文案（侧边栏分组名），用 VITE_RELEASE_VERSION=verify-<时间戳> 只重建 system；
 //   3. 主应用 dist 的哈希不变；
 //   4. 起预览服务，在浏览器里打开 /system/tenant（接口按 e2e/fixtures 回）：
@@ -76,12 +76,12 @@ if (busy.length)
 let server;
 let browser;
 try {
-  run('pnpm', ['build:dev']);
+  run('pnpm', ['build']);
   const before = hashDir(shellDist);
   const texts = JSON.parse(originalTexts);
   texts.menu.group = groupLabel;
   writeFileSync(systemTexts, `${JSON.stringify(texts, null, 2)}\n`);
-  run('pnpm', ['--filter', '@admin-web/system', 'build:dev'], {
+  run('pnpm', ['--filter', '@admin-web/system', 'build'], {
     VITE_RELEASE_VERSION: version,
   });
   const after = hashDir(shellDist);
@@ -131,5 +131,5 @@ try {
   // 结束整个进程组：预览服务是 e2e-serve 起的子进程。
   if (server?.pid) process.kill(-server.pid, 'SIGTERM');
   writeFileSync(systemTexts, originalTexts);
-  run('pnpm', ['--filter', '@admin-web/system', 'build:dev']);
+  run('pnpm', ['--filter', '@admin-web/system', 'build']);
 }

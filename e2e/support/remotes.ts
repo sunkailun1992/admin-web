@@ -1,23 +1,15 @@
 import type { Page } from '@playwright/test';
 
-/** 预览服务的端口（与各子应用 vite.config.ts 的 previewPort 一致）。 */
-export const PREVIEW_PORTS = {
-  system: 8201,
-  message: 8202,
-  ai: 8203,
-  rag: 8204,
-} as const;
-export type RemoteName = keyof typeof PREVIEW_PORTS;
+export const REMOTES = ['system', 'message', 'ai', 'rag'] as const;
+export type RemoteName = (typeof REMOTES)[number];
 
-const ROUTE_PREFIXES: Record<RemoteName, string[]> = {
-  system: ['/system'],
-  message: ['/message'],
-  ai: ['/ai', '/configuration'],
-  rag: ['/rag-knowledge'],
-};
+/** 子应用在主应用同源下的目录（apps/shell/apps.json 写的地址）；预览时由主应用转给各子应用的预览服务。 */
+export const remotePath = (name: RemoteName) => `/remotes/${name}/`;
+
+const manifest = (name: RemoteName) => `**${remotePath(name)}mf-manifest.json`;
 
 /**
- * 主应用的子应用清单改成指向预览端口（构建用的是开发端口）。用来制造故障的三种子应用：
+ * 子应用照主应用构建出来的清单加载，与部署后一样，这里只用来制造故障：
  * failing 的清单回 503；slow 的清单一直不回（测“很慢”）；stopped 的清单连接被拒，直到调用返回的 restart。
  */
 export async function serveRemotes(
@@ -28,32 +20,20 @@ export async function serveRemotes(
     stopped?: RemoteName[];
   } = {},
 ): Promise<{ restart: () => void }> {
-  await page.route('**/apps.json', (route) =>
-    route.fulfill({
-      json: (Object.keys(PREVIEW_PORTS) as RemoteName[]).map((name) => ({
-        name,
-        entry: `http://localhost:${PREVIEW_PORTS[name]}/mf-manifest.json`,
-        routePrefixes: ROUTE_PREFIXES[name],
-      })),
-    }),
-  );
   for (const name of options.slow ?? [])
     await page.route(
-      `http://localhost:${PREVIEW_PORTS[name]}/mf-manifest.json`,
+      manifest(name),
       // 不回也不放行：请求一直挂着，直到页面关闭。
       () => new Promise<void>(() => {}),
     );
   let running = false;
   for (const name of options.stopped ?? [])
-    await page.route(
-      `http://localhost:${PREVIEW_PORTS[name]}/mf-manifest.json`,
-      (route) =>
-        running ? route.fallback() : route.abort('connectionrefused'),
+    await page.route(manifest(name), (route) =>
+      running ? route.fallback() : route.abort('connectionrefused'),
     );
   for (const name of options.failing ?? [])
-    await page.route(
-      `http://localhost:${PREVIEW_PORTS[name]}/mf-manifest.json`,
-      (route) => route.fulfill({ status: 503, body: 'Service Unavailable' }),
+    await page.route(manifest(name), (route) =>
+      route.fulfill({ status: 503, body: 'Service Unavailable' }),
     );
   return {
     restart: () => {

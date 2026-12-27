@@ -1,40 +1,60 @@
 import { defineAppConfig } from '@admin-web/config-vite';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { defineConfig, mergeConfig, type Plugin } from 'vite';
+import {
+  defineConfig,
+  mergeConfig,
+  type Plugin,
+  type ProxyOptions,
+} from 'vite';
 import { parseRegistry } from './src/remotes/registry.ts';
 
-const MODES = new Set(['dev', 'test', 'prod']);
-
 /**
- * apps.json：子应用注册表（运行时配置，加子应用不用重新构建主应用）。按 mode 取 apps.<mode>.json：
- * 开发服务器直接给，构建时写进产物，部署时可按环境替换。读的时候先校验，不合法就报错。
+ * 子应用注册表（运行时配置，加子应用不用重新构建主应用）。构建时把 apps.json 写进产物：子应用在同源的
+ * /remotes/<名称>/ 下，部署时可以替换这个文件。开发服务器给的是 apps.dev.json，直接指向各子应用的开发端口：
+ * 开发时子应用的模块地址写的是全源，经不了同源路径。两份都先校验，不合法就报错。
  */
 function appsRegistry(): Plugin {
-  let file = '';
-  const read = () => {
-    const json = readFileSync(file, 'utf8');
+  let root = '';
+  const read = (file: string) => {
+    const json = readFileSync(resolve(root, file), 'utf8');
     parseRegistry(JSON.parse(json));
     return json;
   };
   return {
     name: 'admin-web:apps-registry',
     configResolved(config) {
-      if (!MODES.has(config.mode))
-        throw new Error(`mode 只能是 dev、test、prod，收到 ${config.mode}`);
-      file = resolve(config.root, `apps.${config.mode}.json`);
+      root = config.root;
     },
     configureServer(server) {
       server.middlewares.use('/apps.json', (_req, res) => {
         res.setHeader('Content-Type', 'application/json');
-        res.end(read());
+        res.end(read('apps.dev.json'));
       });
     },
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'apps.json', source: read() });
+      this.emitFile({
+        type: 'asset',
+        fileName: 'apps.json',
+        source: read('apps.json'),
+      });
     },
   };
 }
+
+/** 各子应用的预览端口，与它们 vite.config.ts 的 previewPort 一致。 */
+const PREVIEW_PORTS = { system: 8201, message: 8202, ai: 8203, rag: 8204 };
+
+/** 预览时把 /remotes/<名称>/ 转给对应的子应用，和部署后由反向代理转发一样，用的是同一份构建产物。 */
+const remotesProxy: Record<string, ProxyOptions> = Object.fromEntries(
+  Object.entries(PREVIEW_PORTS).map(([name, port]) => [
+    `/remotes/${name}/`,
+    {
+      target: `http://localhost:${port}`,
+      rewrite: (path: string) => path.slice(`/remotes/${name}`.length),
+    },
+  ]),
+);
 
 const app = defineAppConfig({
   name: 'shell',
@@ -44,5 +64,8 @@ const app = defineAppConfig({
 });
 
 export default defineConfig((env) =>
-  mergeConfig(app(env), { plugins: [appsRegistry()] }),
+  mergeConfig(app(env), {
+    plugins: [appsRegistry()],
+    preview: { proxy: remotesProxy },
+  }),
 );

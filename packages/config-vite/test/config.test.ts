@@ -39,11 +39,10 @@ const host: AppConfigOptions = {
 const configFor = (
   options: AppConfigOptions,
   command: ConfigEnv['command'] = 'serve',
-  mode = 'dev',
 ) =>
   defineAppConfig(options)({
     command,
-    mode,
+    mode: command === 'build' ? 'production' : 'development',
     isSsrBuild: false,
     isPreview: false,
   }) as UserConfig;
@@ -150,7 +149,7 @@ test('remote config exposes the given modules and emits a manifest', async () =>
       String(pattern),
     ).toBe(true);
   }
-  expect(configFor(remote, 'build', 'prod').base).toBe('./');
+  expect(configFor(remote, 'build').base).toBe('./');
 });
 
 test('host config has no exposes', () => {
@@ -161,7 +160,7 @@ test('host config has no exposes', () => {
     manifest: true,
   });
   expect('exposes' in options).toBe(false);
-  expect(configFor(host, 'build', 'prod').base).toBe('/');
+  expect(configFor(host, 'build').base).toBe('/');
 });
 
 test('shared singletons include react, react-router and @admin-web/auth', () => {
@@ -228,7 +227,6 @@ test('gateway url never reaches define or the env exposed to the browser', async
   const resolved = await resolveConfig(
     { ...config, configFile: false, plugins: [] },
     'serve',
-    'dev',
   );
   expect(JSON.stringify(resolved.env)).not.toContain(GATEWAY);
   expect(resolved.env.VITE_TRAFFIC_LANE).toBe('canary');

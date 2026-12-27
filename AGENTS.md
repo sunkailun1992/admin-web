@@ -21,7 +21,7 @@
 - 工具链：Node 26、pnpm 12.21.0、ESLint 10 扁平配置与 Prettier 3、Vitest（jsdom 与浏览器模式）与 Testing Library、MSW、Playwright（固定数据与真实网关两组）、husky 与 lint-staged
 - 选型口径：只看国际主流（GitHub 上多个同类主流项目的多数做法、官方文档、标准与论文），依据记在维护者的第6阶段设计文档（国际主流重写设计）里
 - 网关项目：同级仓库 `../gateway`；用户服务：同级仓库 `../user`（直连 `http://localhost:7500`，前端不直连）
-- 网关地址：开发与预览代理的目标由各应用 `.env.*` 的 `ADMIN_WEB_GATEWAY_URL` 决定（本地 `http://localhost:7100`）；页面与接口同源，代码里不写环境地址
+- 网关地址：开发与预览代理的目标由各应用 `.env` 的 `ADMIN_WEB_GATEWAY_URL` 决定（本地 `http://localhost:7100`）；页面与接口同源，代码里不写环境地址
 - 请求方式：同源加 Vite 代理（`packages/config-vite/src/proxy.ts`），网关是 BFF：登录、会话与令牌都在网关，前端不存不发访问令牌
 
 ## 项目职责
@@ -146,7 +146,7 @@ X-Release-Version / X-Traffic-Lane  # 灰度头，取本应用构建时的 VITE_
 ## 子应用接入契约
 
 - 子应用经 Module Federation 暴露 `./routes`，默认导出 `RemoteRoutes`（`packages/auth/src/types.ts`）：`routes`（页面懒加载）与 `menu`（路径、`labelKey`、`access`、分组）。
-- 主应用按运行时配置 `apps/shell/apps.<mode>.json` 加载子应用；改子应用地址或加子应用不重新构建主应用。
+- 主应用按运行时配置 `/apps.json` 加载子应用（来源 `apps/shell/apps.json`，写进产物；开发服务器用 `apps.dev.json`）；改子应用地址或加子应用不重新构建主应用。
 - 子应用之间不互相引用源码，只经 Module Federation 暴露的入口或共享包往来；共享包只从入口引用（ESLint 规则拦截）。
 - 共享单例的清单与版本只在 `packages/config-vite/src/shared.ts` 与 pnpm catalog 维护。运行时用主应用那一份：改共享包（`@admin-web/{ui,api,auth,i18n}`）只做向后兼容的改动，先上线主应用，再上线用到新能力的子应用。
 - 子应用自己的文案（`src/locales`，经 `./routes` 的 `texts` 注册）与权限规则（`src/access.ts`）随子应用上线，不放进共享包。
@@ -182,7 +182,7 @@ RAG 与统一配置的权限见 `README.md`「权限模型」。权限规则写�
 - 展示租户时使用租户名称，`tenantId` 只作为接口内部字段使用。
 - 业务编码必须调用后端编码生成接口，不允许浏览器随机生成业务编码。
 - 更新接口必须携带 `version`，保证后端 MyBatis-Plus 乐观锁生效。
-- 测试分层按 `docs/ai-coding/TESTING_SPEC.md` 执行；普通单元、组件和页面测试不访问真实后端，真实网关一组只连接 test 环境。
+- 测试分层按 `docs/ai-coding/TESTING_SPEC.md` 执行；普通单元、组件和页面测试不访问真实后端，真实网关一组只由维护者本机的全链路脚本运行。
 - 功能变更后执行 `pnpm check`、`pnpm test:e2e` 和 `bash scripts/check-secrets.sh`；改登录、会话、路由、请求拦截或核心管理页时，再按 `TESTING_SPEC.md` 跑真实网关一组；改子应用接入、共享单例或构建配置时，再跑 `pnpm test:deploy`。
 
 ## 禁止提交

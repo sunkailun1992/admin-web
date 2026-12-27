@@ -1,14 +1,12 @@
 {
   "name": "@admin-web/message",
-  "version": "1.2.5",
+  "version": "1.2.8",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build --mode prod",
-    "build:dev": "vite build --mode dev",
-    "build:test": "vite build --mode test",
-    "dev": "vite --mode dev",
-    "preview": "vite preview --mode dev",
+    "build": "vite build",
+    "dev": "vite",
+    "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

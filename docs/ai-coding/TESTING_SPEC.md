@@ -1,13 +1,13 @@
 # 前端测试分层规范
 
-本文档约束 `admin-web` 的前端测试策略。前端测试默认与真实后端隔离，只有明确标记为真实网关一组或联调验证时，才允许请求 test 环境真实网关。
+本文档约束 `admin-web` 的前端测试策略。前端测试默认与真实后端隔离，只有明确标记为真实网关一组或联调验证时，才允许请求真实网关。
 
 ## 核心原则
 
 - 测试目标是验证用户可见行为、请求契约、权限展示和安全边界，不测试 React、Radix、TanStack 或浏览器本身。
-- 普通 CI 默认不访问真实后端接口，不读取 `.env.prod`，不使用生产 token，不改生产数据。
+- 普通 CI 默认不访问真实后端接口，不使用真实 token，不改真实数据。
 - 构建通过只能证明项目可构建，不能替代表单、权限、请求头、异常提示和页面交互测试。
-- 普通 CI 用 `pnpm build:dev` 选择开发构建配置，生产构建入口仍为 `pnpm build`。
+- 构建只有 `pnpm build` 一种：CI、浏览器测试与上线用的是同一种产物。
 - 前端权限、按钮隐藏和菜单控制只是体验层保护，不能替代后端鉴权、租户隔离和数据权限。
 - 修改测试时必须说明覆盖的真实业务风险，不能只断言模拟返回值。
 
@@ -22,14 +22,14 @@
 | 浏览器测试（固定数据） | 主应用与四个子应用一起：每个菜单页与它的弹层打开时控制台干净、没有漏拦截的接口；深链接、账户菜单、登录失败页、语言与主题、切换租户、权限、子应用不可用、图谱 | Playwright（`e2e/mock`，接口按 `e2e/fixtures` 回） | 否 |
 | 仓库脚本测试 | 工作区约定：开发服务与 Storybook 先构建依赖的包（新克隆后主题样式才解析得到）等 | Node 内置测试运行器（`scripts/test/`，`pnpm test:repo`） | 否 |
 | 独立部署验证 | 只重建一个子应用（改它的一条文案与版本号），主应用不变也用上新版 | `pnpm test:deploy` | 否 |
-| 浏览器测试（真实网关） | 登录、每个菜单页无错误警告与 5xx、部门新建后删除、登录失败页、退出后会话失效 | Playwright（`e2e/live`） | 只允许 test 环境 |
+| 浏览器测试（真实网关） | 登录、每个菜单页无错误警告与 5xx、部门新建后删除、登录失败页、退出后会话失效 | Playwright（`e2e/live`） | 是，只由维护者本机的全链路脚本运行 |
 
 ## 当前门禁
 
 - **单元与页面**：各应用的 Vitest 配置分两个项目：`unit` 在 jsdom 里跑（MSW 在 Node 里拦截），`pages` 在真实浏览器里跑（MSW 的 Service Worker 拦截，脚本由 `msw/vite` 的 worker-only 模式提供）。本机用系统装的 Chrome，CI 用 Playwright 自带的 Chromium。`packages/ui` 另有 `components` 与 `storybook` 两个浏览器项目。
 - **共用时限**：`@admin-web/config-vitest` 统一 Vitest 单个用例上限（15 秒）与 Testing Library `findBy*`、`waitFor` 的等待上限（5 秒）；各包测试配置与 setup 文件都引用它。CI 机器比本机慢几倍，1 秒的默认等待会误报；条件一满足就返回，通过的用例不会变慢。
-- **固定数据一组**（`pnpm test:e2e`）：`build:dev` 后起五个预览服务（主应用 8001，子应用 8201–8204），`page.route` 拦截全部接口，返回 `e2e/fixtures/` 的合成数据；没有固定数据的接口回 501 并让用例失败；子应用清单改指预览端口。进 CI，失败时保留 trace、截图与 HTML 报告（`e2e-out/`）。
-- **真实网关一组**（`pnpm test:e2e:test`）：`build:test` 后预览，主应用在 8000 端口（已在 Keycloak 登记回调，被占用时直接报错，不复用别的服务），经真实网关与 Keycloak 登录一次后串行跑。只经维护者本机的全链路脚本 `run_chain_verify.py --admin-web-e2e` 运行，账号口令由脚本放进 `ADMIN_WEB_E2E_USERNAME`、`ADMIN_WEB_E2E_PASSWORD`，不写进仓库与命令行；不留 trace 与截图。
+- **固定数据一组**（`pnpm test:e2e`）：`pnpm build` 后起五个预览服务（主应用 8001，子应用 8201–8204），`page.route` 拦截全部接口，返回 `e2e/fixtures/` 的合成数据；没有固定数据的接口回 501 并让用例失败；子应用照部署后的样子从同源的 `/remotes/<名称>/` 加载，由主应用的预览服务转过去。进 CI，失败时保留 trace、截图与 HTML 报告（`e2e-out/`）。
+- **真实网关一组**（`pnpm test:e2e:live`）：`pnpm build` 后预览，主应用在 8000 端口（已在 Keycloak 登记回调，被占用时直接报错，不复用别的服务），经真实网关与 Keycloak 登录一次后串行跑。只经维护者本机的全链路脚本 `run_chain_verify.py --admin-web-e2e` 运行，账号口令由脚本放进 `ADMIN_WEB_E2E_USERNAME`、`ADMIN_WEB_E2E_PASSWORD`，不写进仓库与命令行；不留 trace 与截图。
 - **类型**：`e2e/` 与 `playwright.config.ts` 由根任务 `typecheck:repo` 检查（Playwright 运行器本身不做类型检查）。
 - **仓库脚本测试**：根任务 `test:repo` 用 Node 内置测试运行器跑 `scripts/test/*.test.mjs`，按 Turborepo 的任务图（`--dry=json`）核对开发服务与 Storybook 都先构建主题包；`pnpm test` 与 `pnpm check` 都含它。
 
@@ -41,7 +41,7 @@ pnpm test:e2e
 bash scripts/check-secrets.sh
 ```
 
-`pnpm check` 跑格式、lint（警告也算失败）、各包与 e2e 的类型检查、全部单元与页面测试、`build:dev`。CI 另跑固定数据一组、生成器检查、独立部署验证与密钥扫描。提交时 husky 的 pre-commit 钩子对暂存文件跑 `eslint --fix` 与 `prettier --write`。
+`pnpm check` 跑格式、lint（警告也算失败）、各包与 e2e 的类型检查、全部单元与页面测试、构建。CI 另跑固定数据一组、生成器检查、独立部署验证与密钥扫描。提交时 husky 的 pre-commit 钩子对暂存文件跑 `eslint --fix` 与 `prettier --write`。
 
 修改登录、路由、权限、请求拦截、环境变量、网关地址或核心管理页面时，还必须本地打开页面验证，并说明验证的页面、账号环境、请求路径和失败场景；合并前再跑真实网关一组。改子应用接入、共享单例或构建配置时跑 `pnpm test:deploy`。
 
@@ -67,11 +67,11 @@ bash scripts/check-secrets.sh
 - `@admin-web/api` 的客户端测试必须验证会话请求头（不带 `Authorization`；`X-Requested-With`、写请求的 `X-XSRF-TOKEN`、`X-Tenant-Id`）与 `X-Release-Version`、`X-Traffic-Lane` 等灰度头的传递规则，以及 401、业务失败、HTTP 错误的处理。
 - 列表查询必须验证分页、搜索、排序字段和字段白名单参数。
 - 新增和编辑请求必须验证请求体不携带前端临时字段；编辑请求必须携带后端乐观锁 `version`。
-- MSW 对没有处理器的请求报错（`onUnhandledFrame: 'error'`）；不打真实 `localhost:7100`、test 或 prod 网关。
+- MSW 对没有处理器的请求报错（`onUnhandledFrame: 'error'`）；不打 `localhost:7100` 或任何真实网关。
 
 ## 浏览器测试规则
 
-- 真实网关一组只允许连接 test 环境网关，禁止连接 prod。
+- 真实网关一组只连维护者自己的环境，只由全链路脚本运行，不进 CI；不许指到别的公司或别人的网关。
 - 真实网关一组使用测试租户、测试账号和可清理的测试数据；新增数据必须带稳定测试前缀（合成部门叫 `e2e-<时间戳>`，失败也在 `afterAll` 里经接口删掉）。
 - 两组都要求每个页面打开后控制台没有错误和警告、没有页面错误；真实网关一组另要求没有 5xx，并记下统一错误体里的错误码（区分 C0001、C0110 等）。不设控制台允许清单：本项目代码打出的错误与警告一律改掉，第三方库的问题先查清楚再处理。
 - 固定数据一组的用例经 `e2e/support/setup.ts` 的 `prepare()` 准备，结束时 `verify()` 核对没有漏拦截的接口与控制台问题。
@@ -88,7 +88,7 @@ bash scripts/check-secrets.sh
 
 ## 禁止事项
 
-- 禁止自动化测试读取 `.env.prod` 或生产账号。
+- 除真实网关一组外，禁止自动化测试使用真实账号。
 - 禁止在单元、页面、物料测试中请求真实后端。
 - 禁止为了测试通过关闭权限、关闭请求拦截、跳过会话头、删除租户 header 或硬编码管理员身份。
 - 禁止把真实 token、账号密码、手机号、邮箱、身份证、内网地址写入测试代码。

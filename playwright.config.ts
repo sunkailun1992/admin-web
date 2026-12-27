@@ -1,8 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// 浏览器测试的单份配置。默认是固定数据一组：build:dev 后起五个预览服务（主应用 8001），接口全部按 e2e/fixtures 回，进 CI。
-// ADMIN_WEB_E2E=live 时是真实网关一组：build:test 后起预览服务，主应用在 8000（Keycloak 登记的回调地址），
-// 接口经预览服务代理到 .env.test 里的网关；只经 run_chain_verify.py --admin-web-e2e 运行，不进 CI。
+// 浏览器测试的单份配置，两组用的是同一份构建产物。默认是固定数据一组：起五个预览服务（主应用 8001），
+// 接口全部按 e2e/fixtures 回，进 CI。ADMIN_WEB_E2E=live 时是真实网关一组：主应用在 8000（Keycloak 登记的回调地址），
+// 接口经预览服务代理到 .env 里的网关；只经 run_chain_verify.py --admin-web-e2e 运行，不进 CI。
 const live = process.env.ADMIN_WEB_E2E === 'live';
 const ci = Boolean(process.env.CI);
 const port = live ? 8000 : 8001;
@@ -31,11 +31,9 @@ export default defineConfig({
     screenshot: live ? 'off' : 'only-on-failure',
   },
   webServer: {
-    command: live
-      ? 'pnpm build:test && node scripts/e2e-serve.mjs --mode test --shell-port 8000'
-      : 'pnpm build:dev && node scripts/e2e-serve.mjs',
+    command: `pnpm build && node scripts/e2e-serve.mjs --shell-port ${port}`,
     url: `http://localhost:${port}`,
-    // 真实网关一组总用这次 build:test 的产物；8000 被占（比如开着开发服务器）时直接报错，不拿别的服务凑数。
+    // 真实网关一组总用这次构建的产物；8000 被占（比如开着开发服务器）时直接报错，不拿别的服务凑数。
     reuseExistingServer: !ci && !live,
     timeout: 300_000,
     stdout: 'pipe',

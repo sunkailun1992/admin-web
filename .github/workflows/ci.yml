@@ -54,8 +54,8 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
-      - name: Build with development configuration
-        run: pnpm build:dev
+      - name: Build
+        run: pnpm build
 
       # 固定数据一组浏览器测试：起五个预览服务，接口全部按 e2e/fixtures 回（Playwright 自带的 Chromium）。
       - name: Browser tests (fixture data)

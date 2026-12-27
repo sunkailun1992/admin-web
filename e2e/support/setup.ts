@@ -4,7 +4,7 @@ import type { Fixtures } from './fixtures.ts';
 import { mockBackend } from './mockApi.ts';
 import { serveRemotes, type RemoteName } from './remotes.ts';
 
-/** 每个用例的准备：子应用清单指向预览端口、接口回固定数据、收集控制台问题。 */
+/** 每个用例的准备：接口回固定数据、收集控制台问题，按需让某个子应用坏掉或变慢。 */
 export async function prepare(
   page: Page,
   options: {

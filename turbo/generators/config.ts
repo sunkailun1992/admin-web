@@ -105,7 +105,7 @@ export default function generator(plop: PlopTypes.NodePlopAPI): void {
         return `apps/${name}/src 的类名补上前缀 ${tailwindPrefixOf(name)}:`;
       },
       () =>
-        '下一步：pnpm install；在 apps/shell/apps.<mode>.json（dev、test、prod）登记子应用与路由前缀；文案在新子应用的 src/locales，需要权限时在它的 src/access.ts 写权限规则。',
+        '下一步：pnpm install；在 apps/shell 登记子应用：apps.json 与 apps.dev.json 写地址与路由前缀，vite.config.ts 的 PREVIEW_PORTS 写预览端口；文案在新子应用的 src/locales，需要权限时在它的 src/access.ts 写权限规则。',
     ],
   });
 }

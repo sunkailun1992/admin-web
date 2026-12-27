@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { remotePath } from '../support/remotes.ts';
 import { prepare, settled } from '../support/setup.ts';
+
+const manifest = `${remotePath('system')}mf-manifest.json`;
 
 // 审查重点 1：system 子应用不可用时只有 /system/* 报错并可重试，其他域照常。
 test('an unavailable system remote only breaks /system pages, with a retry', async ({
@@ -15,7 +18,6 @@ test('an unavailable system remote only breaks /system pages, with a retry', asy
   await settled(page, '知识文档');
   // 出问题的只有 system 的清单：浏览器记的资源加载失败与 Module Federation 运行时的“取清单失败”都指向它，
   // 其他子应用与主应用没有任何错误或警告。
-  const manifest = 'http://localhost:8201/mf-manifest.json';
   expect(run.problems.length).toBeGreaterThan(0);
   for (const problem of run.problems)
     expect(`${problem.text} ${problem.url ?? ''}`, problem.text).toContain(
@@ -61,7 +63,6 @@ test('a stopped remote is marked unavailable and comes back with retry', async (
   await expect(
     navigation.getByRole('link', { name: '租户管理' }),
   ).toBeVisible();
-  const manifest = 'http://localhost:8201/mf-manifest.json';
   for (const problem of run.problems)
     expect(`${problem.text} ${problem.url ?? ''}`, problem.text).toContain(
       manifest,

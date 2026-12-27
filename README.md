@@ -42,7 +42,7 @@ mainFiles:
   access: apps/<子应用>/src/access.ts（各子应用自己的权限规则；机制在 packages/auth/src/access.ts）
   texts: apps/<子应用>/src/locales（各子应用自己的文案；共享的 common、shell 在 packages/i18n）
   http: packages/api/src/client.ts（createHttpClient）
-  remotesRegistry: apps/shell/apps.<mode>.json
+  remotesRegistry: apps/shell/apps.json（构建产物用；开发服务器用 apps.dev.json）
   viteConfig: packages/config-vite/src/index.ts（defineAppConfig）
   aiGuide: docs/ai-coding/AI_CODING_GUIDE.md
 ```
@@ -82,7 +82,7 @@ docs/ai-coding/    AI 编码规范
 
 ## 微前端接入契约
 
-- **子应用清单**：主应用启动时取运行时配置 `/apps.json`（来源 `apps/shell/apps.<mode>.json`，开发服务器直接给，构建时写进产物，部署时可按环境替换），每项是子应用名、`mf-manifest.json` 地址和负责的路由前缀。加子应用、换子应用地址都不用重新构建主应用。
+- **子应用清单**：主应用启动时取运行时配置 `/apps.json`，每项是子应用名、`mf-manifest.json` 地址和负责的路由前缀。来源是 `apps/shell/apps.json`，构建时写进产物，子应用放在同源的 `/remotes/<名称>/` 下（反向代理或同一个静态站点都行），部署时可以替换这个文件；开发服务器给的是 `apps/shell/apps.dev.json`，直接指向各子应用的开发端口。加子应用、换子应用地址都不用重新构建主应用。
 - **路由与菜单**：每个子应用经 Module Federation 暴露 `./routes`，默认导出 `RemoteRoutes`（`packages/auth/src/types.ts`）：`routes` 是路由对象（页面懒加载），`menu` 是菜单元数据（路径、文案键 `labelKey`、所需权限规则 `access`、分组），`texts` 是子应用自带的文案（命名空间与简体中文、英文资源，主应用加载它时先注册再渲染）。权限规则写在子应用自己的 `src/access.ts`，文案在 `src/locales`，改它们只需重建并上线这个子应用。主应用先渲染布局与工作台，清单和各子应用的 `./routes` 在后台并行加载，谁好了谁的路由与菜单先挂上；路由器只建一次，子应用的页面由兜底路由按地址交给负责的子应用。
 - **共享单例**：react、react-dom、react-router、@tanstack/react-query、i18next、react-i18next、sonner 与 `@admin-web/{ui,api,auth,i18n}`，版本由 pnpm catalog 统一（`singleton` 加 `requiredVersion`），见 `packages/config-vite/src/shared.ts`。运行时用的是主应用那一份：改这些共享包只做向后兼容的改动（加导出、加可选参数，不改不删已有的），并先上线主应用，再上线用到新能力的子应用。
 - **故障隔离**：慢的、坏的子应用只影响它自己的域：还在加载时菜单与页面显示加载中，加载失败或 8 秒没加载好时菜单标为不可用、页面显示错误页与“重试”，其它域照常；清单读不到时页面显示“重试”，不当成页面不存在；清单里格式不对的一项记日志跳过，不连累别的子应用。加载用运行时插件 @module-federation/retry-plugin 重试；主应用里加载远程模块（如消息铃铛）等清单读到、子应用登记好再加载。
@@ -171,19 +171,19 @@ pnpm dev     # 同时起主应用（8000）与四个子应用（8101–8104）
 
 只改一个子应用时可以单独跑它：`pnpm dev --filter=@admin-web/system`（经 Turborepo，先构建它依赖的主题包），打开 `http://localhost:8101`；没有网关会话时页面提示先在主应用（8000）登录。
 
-各应用的构建环境变量在自己的 `.env.dev`、`.env.test`、`.env.prod`：`ADMIN_WEB_GATEWAY_URL`（只给代理，不进前端代码）、`VITE_RELEASE_VERSION`、`VITE_TRAFFIC_LANE`，按需再有灰度标签与权重。规则见 [ENVIRONMENT_CONFIG_SPEC.md](docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md)。IDEA 的运行配置保留在本机，不纳入 Git；运行配置选根目录 `package.json` 的 `dev` 脚本。
+各应用的构建环境变量在自己的 `.env`，开发、预览、构建都用这一份：`ADMIN_WEB_GATEWAY_URL`（只给代理，不进前端代码）、`VITE_RELEASE_VERSION`、`VITE_TRAFFIC_LANE`，按需再有灰度标签与权重；本机要改就放 `.env.local`（不进 Git），构建时也可以用同名环境变量盖过去。规则见 [ENVIRONMENT_CONFIG_SPEC.md](docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md)。IDEA 的运行配置保留在本机，不纳入 Git；运行配置选根目录 `package.json` 的 `dev` 脚本。
 
 ## 常用命令
 
 ```bash
-pnpm dev             # 开发服务（.env.dev）
-pnpm build:dev       # 全部应用按 .env.dev 构建（另有 build:test、build）
-pnpm check           # 全套门禁：格式、lint、类型（含 e2e）、单元测试、build:dev
+pnpm dev             # 开发服务
+pnpm build           # 全部应用构建，只有这一种
+pnpm check           # 全套门禁：格式、lint、类型（含 e2e）、单元测试、构建
 pnpm format          # 格式化（format:check 只检查）
 pnpm lint            # ESLint，警告也算失败
 pnpm typecheck       # 各包 tsc 与 e2e 的类型检查
 pnpm test            # Vitest：单元、页面（浏览器模式）、物料故事；另跑仓库脚本测试（test:repo）
-pnpm test:e2e        # Playwright 固定数据一组（build:dev 后起预览服务，主应用 8001）
+pnpm test:e2e        # Playwright 固定数据一组（构建后起预览服务，主应用 8001）
 pnpm test:deploy     # 独立部署验证：只重建 system，主应用不变也能用上新版
 pnpm test:generator  # 新建子应用生成器检查（生成、typecheck、test、build 后还原）
 bash scripts/check-secrets.sh
@@ -193,7 +193,7 @@ pnpm --filter @admin-web/ui registry:build             # 产出 shadcn 注册表
 pnpm turbo gen remote                                  # 新建子应用
 ```
 
-真实网关一组浏览器测试（`pnpm test:e2e:test`）只经维护者本机的全链路脚本 `run_chain_verify.py --admin-web-e2e` 运行：脚本把测试账号口令放进环境变量；后端服务要先起好；Playwright 先 `build:test`，主应用在 8000 端口（Keycloak 登记的回调地址）预览，8000 被占用时直接报错。
+真实网关一组浏览器测试（`pnpm test:e2e:live`）只经维护者本机的全链路脚本 `run_chain_verify.py --admin-web-e2e` 运行：脚本把测试账号口令放进环境变量；后端服务要先起好；Playwright 先构建，主应用在 8000 端口（Keycloak 登记的回调地址）预览，8000 被占用时直接报错。
 
 ## 物料、主题与插件
 
@@ -201,7 +201,7 @@ pnpm turbo gen remote                                  # 新建子应用
 - **注册表**：`registry.json` 按 shadcn 注册表格式列出业务组件、增删改查页模板 `crud-page` 与两个主题；裂变出去的项目用 `npx shadcn add <注册表地址>/<条目>.json` 取用（托管地址以后再定）。
 - **主题**：令牌源文件 `packages/theme/tokens/*.json`（DTCG 格式，浅色、暗色），Style Dictionary 生成 `theme.css`（变量名与 shadcn/ui 一致，经 Tailwind 4 的 `@theme inline` 映射）与 `tokens.ts`（图表、图谱等非 CSS 场景）。应用样式入口引入哪个主题包就用哪套主题；浅色、暗色、跟随系统只是个人偏好，记在本地存储。
 - **插件**：构建时由 `@admin-web/config-vite` 的 `defineAppConfig({ name, role, exposes, devPort, previewPort })` 组合 React、Tailwind、Module Federation、代理与环境变量；运行时用 Module Federation 运行时插件重试加载。
-- **加一个子应用**：`pnpm turbo gen remote` 生成骨架（Vite 与 Module Federation 配置、路由、文案、测试与增删改查页）；在 `apps/shell/apps.<mode>.json` 登记；需要按权限显示时，后端加资源编码或权限码，并在新子应用的 `src/access.ts` 写权限规则。生成器不改任何共享包。
+- **加一个子应用**：`pnpm turbo gen remote` 生成骨架（Vite 与 Module Federation 配置、路由、文案、测试与增删改查页）；在 `apps/shell` 登记：`apps.json` 与 `apps.dev.json` 写地址与路由前缀，`vite.config.ts` 的 `PREVIEW_PORTS` 写预览端口；需要按权限显示时，后端加资源编码或权限码，并在新子应用的 `src/access.ts` 写权限规则。生成器不改任何共享包。
 
 ## 工具链与门禁
 
@@ -209,7 +209,7 @@ pnpm turbo gen remote                                  # 新建子应用
 - TypeScript 6.0 只做类型检查，构建由 Vite 负责；`e2e/` 与 `playwright.config.ts` 由根任务 `typecheck:repo` 检查（Playwright 运行器本身不做类型检查）。
 - ESLint 10 扁平配置（`@admin-web/config-eslint`）：官方 recommended 预设，加子应用之间的引用边界（不能伸进别的子应用或共享包的源码）与“界面文案不写死中日韩文字”两条规则。格式用 Prettier 3。
 - 提交钩子：husky 加 lint-staged，对暂存文件跑 `eslint --fix` 与 `prettier --write`。
-- CI（`.github/workflows/ci.yml`，Node 26，action 固定到完整提交 SHA）：安装、格式、lint、类型、单元测试、`build:dev`、固定数据一组浏览器测试（失败时上传 `e2e-out/`）、生成器检查、独立部署验证、密钥扫描；`main` 与 `codex/**` 分支推送都会跑。
+- CI（`.github/workflows/ci.yml`，Node 26，action 固定到完整提交 SHA）：安装、格式、lint、类型、单元测试、构建、固定数据一组浏览器测试（失败时上传 `e2e-out/`）、生成器检查、独立部署验证、密钥扫描；`main` 与 `codex/**` 分支推送都会跑。
 
 ## 会话与安全
 
@@ -251,6 +251,7 @@ pnpm turbo gen remote                                  # 新建子应用
 
 ## 版本记录
 
+- `1.2.8`：三套构建环境（dev、test、prod）并成一套，随后端合并成一个环境。各应用只剩一份 `.env`，构建只剩 `pnpm build`，`build:dev`、`build:test` 去掉，`test:e2e:test` 改名 `test:e2e:live`。子应用清单只剩构建用的 `apps.json` 与开发服务器用的 `apps.dev.json`；预览与浏览器测试改为照部署后的样子从 `/remotes/<名称>/` 加载子应用，测的就是要上线的那份产物。页面与接口不变。
 - `1.2.7`：ai 的存储类型去掉 MinIO（随 ai 2.1.5：NAS 上的 MinIO 换成了 RustFS，按“S3 兼容存储”配置；阿里云 OSS、腾讯 COS 不变）。旧版 ai 仍返回的 MinIO 能力在页面里滤掉，读到 MinIO 类型的配置按无效类型报错。另修了模型页一个用例的时序问题（选完供应商先等“确认变更”启用再点）。
 - `1.2.5`：按国际主流整个重写（本文件开头）。对使用者：菜单、页面、接口、登录与权限不变；对开发者：技术栈、目录与命令全部更换，旧的 Umi 写法不再适用。回退即部署 1.2.4 的产物，后端与网关不需要配合改动。
 - `1.2.4` 及以前：Umi Max 与 Ant Design 应用。`1.2.4` 排序字段改名 `sort`；`1.2.2` 起 Node 26 与 pnpm 12 工具链；`1.2.1` 登录失败页；`1.1.x` 存储编辑与时间显示；`1.0.5`–`1.0.9` 图谱提交键、知识文档工作台、统一配置、LiteLLM 别名、requestId 对齐 UUID。详情见 Git 历史与 `docs/superpowers/` 下的设计与计划。
