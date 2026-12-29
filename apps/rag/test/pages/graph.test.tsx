@@ -263,7 +263,11 @@ const showBuild = (build: Partial<GraphBuild>) =>
   );
 
 test('a running build shows how many items are done', () => {
-  showBuild({ sourceCount: 866, processedSourceCount: 12 });
+  showBuild({
+    sourceCount: 866,
+    processedSourceCount: 12,
+    skippedSourceCount: 1,
+  });
   expect(screen.getByText('已处理 12/866 条')).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
 });
@@ -284,9 +288,32 @@ test('a finished build that left items out says how many are missing and where',
     ],
   });
   expect(screen.getByRole('alert', { name: '图谱缺 3 条' })).toHaveTextContent(
-    '缺的是：人员表.xlsx · 第12行 / 片段1，还有 2 条',
+    '抽不出关系的是：人员表.xlsx · 第12行 / 片段1，还有 2 条',
   );
   expect(screen.queryByText('已处理 866/866 条')).toBeNull();
+});
+
+test('a failed build says which items had no valid relations and that the published graph is kept', () => {
+  showBuild({
+    status: 'FAILED',
+    errorCode: 'GRAPH_EXTRACTION_UNGROUNDED',
+    sourceCount: 866,
+    processedSourceCount: 300,
+    skippedSourceCount: 9,
+    skippedSources: [
+      {
+        sourceName: '人员表.xlsx',
+        sourceLocator: '第12行 / 片段1',
+        reason: 'ENTITY_NOT_IN_SOURCE',
+      },
+    ],
+  });
+  expect(
+    screen.getByRole('alert', { name: '有 9 条抽不出合格的关系' }),
+  ).toHaveTextContent(
+    '抽不出关系的是：人员表.xlsx · 第12行 / 片段1，还有 8 条',
+  );
+  expect(screen.getByText('本次未构建成功，继续显示已发布图谱')).toBeVisible();
 });
 
 test('a build from an engine that does not count items shows neither a count nor a gap', () => {

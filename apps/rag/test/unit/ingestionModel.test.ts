@@ -13,11 +13,14 @@ import {
 type Overrides = Partial<RagIngestionTaskVO>;
 
 const t = i18next.getFixedT('zh-CN', 'rag');
-const summary = (overrides: Overrides) =>
-  model.describeIngestion(task(overrides), t, 'zh-CN');
 /** 2026 年 12 月某日的本地时刻：显示的是本地时间，结果不随跑用例的机器在哪个时区变。 */
+const at = (day: number, hour: number, minute: number) =>
+  new Date(2026, 11, day, hour, minute);
 const local = (day: number, hour: number, minute: number) =>
-  new Date(2026, 11, day, hour, minute).toISOString();
+  at(day, hour, minute).toISOString();
+/** 看页面的时刻，缺省 29 日 9 点。 */
+const summary = (overrides: Overrides, now = at(29, 9, 0)) =>
+  model.describeIngestion(task(overrides), t, 'zh-CN', now.getTime());
 const missing = [
   {
     sourceName: '人员表.xlsx',
@@ -89,7 +92,6 @@ const texts: Array<[string, Overrides, model.IngestionSummary]> = [
       status: 'WAITING',
       waitReason: 'RATE_LIMITED',
       nextRunAt: local(29, 16, 20),
-      updatedAt: local(29, 16, 19),
     },
     {
       tone: 'info',
@@ -113,12 +115,39 @@ const texts: Array<[string, Overrides, model.IngestionSummary]> = [
       status: 'WAITING',
       waitReason: 'GRAPH_RETRY',
       nextRunAt: local(29, 9, 5),
-      updatedAt: local(29, 9, 0),
     },
     {
       tone: 'info',
       title: '图谱还没建成，09:05 自动继续',
       description: '文档已经能检索；到时间会自动接着做，不用管它。',
+    },
+  ],
+  [
+    'waiting for the graph service to be free',
+    {
+      ...GRAPHING,
+      status: 'WAITING',
+      waitReason: 'GRAPH_BUSY',
+      nextRunAt: local(29, 9, 1),
+    },
+    {
+      tone: 'info',
+      title: '图谱服务正忙，09:01 自动继续',
+      description: '文档已经能检索；到时间会自动接着做，不用管它。',
+    },
+  ],
+  [
+    // 这一轮还没查到新的，或者浏览器的钟走得快：不写已经过去的时刻。
+    'waiting past the time it was told',
+    {
+      status: 'WAITING',
+      waitReason: 'RATE_LIMITED',
+      nextRunAt: local(29, 8, 59),
+    },
+    {
+      tone: 'info',
+      title: '模型接口限流，稍后自动继续',
+      description: '到时间会自动接着做，不用管它。',
     },
   ],
   [
@@ -167,6 +196,25 @@ const texts: Array<[string, Overrides, model.IngestionSummary]> = [
     },
   ],
   [
+    'graph failed over too many sources without valid relations',
+    {
+      ...FINISHED,
+      status: 'FAILED',
+      failureMessage: '抽不出合格关系的行太多',
+      graph: graph({
+        status: 'FAILED',
+        skippedSourceCount: 12,
+        skippedSources: missing,
+      }),
+    },
+    {
+      tone: 'warning',
+      title: '文档已经能检索；图谱没建成',
+      description: '抽不出合格关系的行太多',
+      detail: '抽不出关系的是：第12行 / 片段1、第34行 / 片段1，还有 10 条',
+    },
+  ],
+  [
     'finished',
     { ...FINISHED, graph: graph({ status: 'SUCCEEDED' }) },
     { tone: 'success', title: '处理完成，文档能检索，图谱也建好了' },
@@ -189,7 +237,7 @@ const texts: Array<[string, Overrides, model.IngestionSummary]> = [
     {
       tone: 'warning',
       title: '处理完成，文档能检索；图谱缺 3 条',
-      description: '缺的是：第12行 / 片段1、第34行 / 片段1，还有 1 条',
+      description: '抽不出关系的是：第12行 / 片段1、第34行 / 片段1，还有 1 条',
     },
   ],
   [
@@ -219,17 +267,17 @@ test('a wait that ends on another day also shows the date, and the time follows 
     status: 'WAITING',
     waitReason: 'RATE_LIMITED',
     nextRunAt: local(30, 0, 5),
-    updatedAt: local(29, 23, 59),
   };
-  expect(summary(waiting).title).toMatch(
+  expect(summary(waiting, at(29, 23, 59)).title).toMatch(
     /^模型接口限流，12\/30\s00:05 自动继续$/,
   );
   const english = i18next.getFixedT('en-US', 'rag');
   expect(
     model.describeIngestion(
-      task({ ...waiting, updatedAt: local(30, 0, 1) }),
+      task(waiting),
       english,
       'en-US',
+      at(30, 0, 1).getTime(),
     ).title,
   ).toBe('The model API is rate limited; continues at 00:05');
 });
@@ -370,7 +418,11 @@ test('a task that left the list is read once by its id: finished ones stay, disc
 });
 
 test('a task is replaced in place by its id, and the newest comes first', () => {
-  const older = task({ id: 'older', createdAt: '2026-12-29T07:00:00Z' });
+  const older = task({
+    id: 'older',
+    fileSha256: 'a'.repeat(64),
+    createdAt: '2026-12-29T07:00:00Z',
+  });
   const newer = task({ id: 'newer', createdAt: '2026-12-29T09:00:00Z' });
   expect(model.putIngestion([older], newer)).toStrictEqual([newer, older]);
   const updated = { ...older, processedCount: 500 };
@@ -378,6 +430,28 @@ test('a task is replaced in place by its id, and the newest comes first', () => 
     newer,
     updated,
   ]);
+});
+
+test('uploading the same file again takes the place of its earlier task, in the same knowledge base only', () => {
+  const before = task({ ...FINISHED, id: 'before' });
+  const elsewhere = task({
+    ...FINISHED,
+    id: 'elsewhere',
+    knowledgeBase: 'hr-docs',
+  });
+  const again = task({ id: 'again', createdAt: '2026-12-29T10:00:00Z' });
+  expect(model.putIngestion([before, elsewhere], again)).toStrictEqual([
+    again,
+    elsewhere,
+  ]);
+  // 没有摘要就认不出是不是同一份，只按编号换。
+  const unnamed = task({ id: 'unnamed', fileSha256: '' });
+  const other = task({
+    id: 'other',
+    fileSha256: '',
+    createdAt: '2026-12-29T10:00:00Z',
+  });
+  expect(model.putIngestion([unnamed], other)).toStrictEqual([other, unnamed]);
 });
 
 test('the document list is read again when a task becomes searchable, ends or is discarded, not on plain progress', () => {
@@ -507,25 +581,42 @@ describe('polling', () => {
 });
 
 test('an explicit answer is the reason to show; a lost upload has to be looked up first', () => {
-  const rejection = model.uploadRejection;
+  const rejection = (error: unknown, checked?: boolean) =>
+    model.uploadRejection(error, t, checked);
   for (const [status, message] of [
     [400, '文件不是有效的 XLSX'],
     [413, '文件超过 20 MB'],
-    [500, '向量服务没有配置'],
     // 200 里的业务失败也是明确的回答。
     [200, '知识库编码不合法'],
   ] as const)
-    expect(rejection(new ApiError(message, { status }))).toBe(message);
+    expect(rejection(new ApiError(message, { status, code: 'A0400' }))).toBe(
+      message,
+    );
+  // 没有业务码的不是后端说的：403 有本地化的说法，其余只有请求层拼出来的英文，换成看得懂的。
+  expect(rejection(new ApiError('无权限访问', { status: 403 }))).toBe(
+    '无权限访问',
+  );
+  expect(
+    rejection(
+      new ApiError('Request failed with status code 413', { status: 413 }),
+    ),
+  ).toBe('服务器拒绝了这次上传（HTTP 413）');
   for (const error of [
     new ApiError('Network Error'),
     new ApiError('timeout of 300000ms exceeded'),
+    // 服务端出错时任务可能已经存下了，带着说明也要先查。
+    new ApiError('系统繁忙', { status: 500, code: 'B0001' }),
     new ApiError('知识服务暂不可用', { status: 503, code: 'C0110' }),
+    new ApiError('Request failed with status code 408', { status: 408 }),
     new ApiError('Request failed with status code 502', { status: 502 }),
     new ApiError('Request failed with status code 504', { status: 504 }),
     new Error('Invalid ingestion task'),
   ])
     expect(rejection(error)).toBe(undefined);
-  // 已经查过、确实没有这份文件：网关带业务码的说法就是原因，只有状态码的仍按没传到说。
+  // 已经查过、确实没有这份文件：带业务码的说法就是原因，只有状态码的仍按没传到说。
+  expect(
+    rejection(new ApiError('系统繁忙', { status: 500, code: 'B0001' }), true),
+  ).toBe('系统繁忙');
   expect(
     rejection(
       new ApiError('知识服务暂不可用', { status: 503, code: 'C0110' }),
@@ -581,18 +672,24 @@ test('a lost upload is looked up by the digest of the file', async () => {
   ).rejects.toThrow('服务暂时不可用');
 });
 
-test('a copy that was finished well before this upload does not count as this upload', async () => {
-  const find = (updatedAt: string) =>
-    model.findUploadedTask(
-      attempt,
-      async () => [task({ ...FINISHED, updatedAt })],
-      digest,
-    );
-  expect(await find('2026-12-29T07:00:00Z')).toBe('missing');
-  // 浏览器与服务端的时钟差几分钟是常事，这种仍算这一次的。
-  expect(await find('2026-12-29T07:58:00Z')).toStrictEqual(
-    task({ ...FINISHED, updatedAt: '2026-12-29T07:58:00Z' }),
-  );
+test('a copy that ended well before this upload does not count as this upload, whether it was done or had failed', async () => {
+  const find = (overrides: Overrides) =>
+    model.findUploadedTask(attempt, async () => [task(overrides)], digest);
+  const ended: Overrides[] = [FINISHED, { status: 'FAILED' }];
+  for (const overrides of ended) {
+    expect(
+      await find({ ...overrides, updatedAt: '2026-12-29T07:00:00Z' }),
+    ).toBe('missing');
+    // 浏览器与服务端的时钟差几分钟是常事，这种仍算这一次的。
+    const recent = { ...overrides, updatedAt: '2026-12-29T07:58:00Z' };
+    expect(await find(recent)).toStrictEqual(task(recent));
+  }
+  // 还没结束的，多久没动都是这份文件正在处理。
+  const waiting: Overrides = {
+    status: 'WAITING',
+    updatedAt: '2026-12-29T07:00:00Z',
+  };
+  expect(await find(waiting)).toStrictEqual(task(waiting));
 });
 
 test('without a digest the unfinished tasks are matched by name and size, and a miss stays uncertain', async () => {

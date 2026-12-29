@@ -37,6 +37,7 @@ const WAIT_REASONS: readonly RagIngestionWaitReason[] = [
   'RATE_LIMITED',
   'UPSTREAM_UNAVAILABLE',
   'GRAPH_RETRY',
+  'GRAPH_BUSY',
 ];
 
 /** 有任务在解析、写入、启用时的间隔。 */
@@ -172,6 +173,8 @@ export type IngestionSummary = {
   tone: 'progress' | 'info' | 'success' | 'warning' | 'error';
   title: string;
   description?: string;
+  /** 图谱没建成、又有抽不出关系的：是哪几条，另起一行。 */
+  detail?: string;
 };
 
 /** 一条任务现在怎么样：先说结论，等待和失败再给原因。 */
@@ -179,6 +182,7 @@ export function describeIngestion(
   task: RagIngestionTaskVO,
   t: TFunction<'rag'>,
   locale: string,
+  now = Date.now(),
 ): IngestionSummary {
   switch (task.status) {
     case 'QUEUED':
@@ -196,7 +200,7 @@ export function describeIngestion(
       const reason = t(
         `ingestion.waiting.reasons.${task.waitReason ?? 'UNKNOWN'}`,
       );
-      const time = clockTime(task.nextRunAt, task.updatedAt, locale);
+      const time = clockTime(task.nextRunAt, now, locale);
       return {
         tone: 'info',
         title: time
@@ -215,6 +219,13 @@ export function describeIngestion(
         tone: task.searchable ? 'warning' : 'error',
         title: t(`ingestion.failures.${task.stage}`),
         description: task.failureMessage ?? t('ingestion.noReason'),
+        detail: task.graph
+          ? skippedText(
+              task.graph.skippedSourceCount,
+              task.graph.skippedSources,
+              t,
+            )
+          : undefined,
       };
     case 'SUCCEEDED':
       return finishedSummary(task, t);
@@ -276,11 +287,11 @@ function finishedSummary(
   };
 }
 
-/** 本地时刻（如 16:20）；和 reference 不是同一天就带上月日。时间无效时没有。 */
-function clockTime(value: string | null, reference: string, locale: string) {
+/** 还没到的本地时刻（如 16:20）；不是今天就带上月日。已经过了、或时间无效时没有。 */
+function clockTime(value: string | null, now: number, locale: string) {
   const at = new Date(value ?? '');
-  if (!Number.isFinite(at.getTime())) return undefined;
-  const sameDay = at.toDateString() === new Date(reference).toDateString();
+  if (!(at.getTime() > now)) return undefined;
+  const sameDay = at.toDateString() === new Date(now).toDateString();
   return new Intl.DateTimeFormat(locale, {
     month: sameDay ? undefined : 'numeric',
     day: sameDay ? undefined : 'numeric',
@@ -293,19 +304,24 @@ function clockTime(value: string | null, reference: string, locale: string) {
 const newestFirst = (left: RagIngestionTaskVO, right: RagIngestionTaskVO) =>
   (Date.parse(right.createdAt) || 0) - (Date.parse(left.createdAt) || 0);
 
-/** 按编号换上新的一条，没有就加进去；新的在前。 */
+/** 换上新的一条：同一编号的，和同一知识库里同一份文件上一次的，都由它代替（服务端也这样）；新的在前。 */
 export function putIngestion(
   tasks: readonly RagIngestionTaskVO[],
   task: RagIngestionTaskVO,
 ): RagIngestionTaskVO[] {
-  return [...tasks.filter((item) => item.id !== task.id), task].sort(
-    newestFirst,
+  const kept = tasks.filter(
+    (item) =>
+      item.id !== task.id &&
+      (!task.fileSha256 ||
+        item.fileSha256 !== task.fileSha256 ||
+        item.knowledgeBase !== task.knowledgeBase),
   );
+  return [...kept, task].sort(newestFirst);
 }
 
 /**
- * 查一轮。列表里只有处理中和失败的，上次还在、这次不在的按编号再查一次，才知道是处理完了还是被放弃了
- * （传到别的知识库的任务也靠这一步）；已经处理完的不会再变，留着不查。
+ * 查一轮。列表里没有处理完的（图谱缺行、还没收起的除外），上次还在、这次不在的按编号再查一次，
+ * 才知道是处理完了还是被放弃了（传到别的知识库的任务也靠这一步）；已经处理完的不会再变，留着不查。
  */
 export async function refreshIngestions(options: {
   previous: readonly RagIngestionTaskVO[];
@@ -412,19 +428,22 @@ export async function fileSha256(
   ).join('');
 }
 
-/** 网关没等到或没连上后端：说不准文件传到了没有。 */
-const UNCERTAIN_STATUS = [408, 502, 503, 504];
-
 /**
- * 上传失败时后端给的明确原因；没收到回应、或说不准传到了没有的返回 undefined，要先查一下任务。
- * checked 表示已经查过、确实没有这份文件，这时网关类错误带业务码的说法也算原因。
+ * 上传被拒绝的原因。没收到回应、没等到、服务端出错时，任务可能已经存下了，返回 undefined，要先查一下；
+ * checked 表示已经查过、确实没有这份文件，这时服务端给的说法就是原因。
  */
-export function uploadRejection(error: unknown, checked = false) {
+export function uploadRejection(
+  error: unknown,
+  t: TFunction<'rag'>,
+  checked = false,
+) {
   if (!(error instanceof ApiError) || error.status === undefined)
     return undefined;
-  return !UNCERTAIN_STATUS.includes(error.status) || (checked && error.code)
-    ? error.message
-    : undefined;
+  const uncertain = error.status >= 500 || error.status === 408;
+  if (uncertain && !checked) return undefined;
+  // 带业务码的是服务端写给用户看的，403 有本地化的缺省说法；其余是网关或代理回的，只有英文的状态码。
+  if (error.code || error.status === 403) return error.message;
+  return uncertain ? undefined : t('upload.refused', { status: error.status });
 }
 
 export type UploadAttempt = {
@@ -465,8 +484,8 @@ export async function findUploadedTask(
       : item.sourceName === file.name && item.fileSize === file.size,
   );
   if (!task) return sha256 ? 'missing' : 'unknown';
-  // 开始上传之前就处理完的，不是这次传的。
-  return task.status === 'SUCCEEDED' &&
+  // 开始上传之前就已经结束的，不是这次传的：传到了的话，失败的会重新开始，处理完的会有新的一条或刚更新过。
+  return !isIngestionActive(task) &&
     Date.parse(task.updatedAt) < startedAt - CLOCK_SLACK_MS
     ? 'missing'
     : task;

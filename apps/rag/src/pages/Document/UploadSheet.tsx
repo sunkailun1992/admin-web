@@ -191,7 +191,7 @@ export function UploadSheet({
     if (found === 'unknown') {
       setFailure({ kind: 'unknown', attempt, error });
     } else if (found === 'missing') {
-      const reason = uploadRejection(error, true);
+      const reason = uploadRejection(error, t, true);
       setFailure(
         reason === undefined
           ? { kind: 'notReceived' }
@@ -234,7 +234,7 @@ export function UploadSheet({
       accept(task);
     } catch (error) {
       if (!request.isCurrent(liveScope.current)) return;
-      const reason = uploadRejection(error);
+      const reason = uploadRejection(error, t);
       if (reason === undefined) {
         await check(attempt, error);
         return;

@@ -423,7 +423,10 @@ function RagDocumentWorkbench({ identityScope }: { identityScope: string }) {
         <Button
           variant="outline"
           aria-busy={loading}
-          onClick={() => void loadDocuments()}
+          onClick={() => {
+            void loadDocuments();
+            ingestions.refresh();
+          }}
         >
           <RefreshCw
             aria-hidden="true"

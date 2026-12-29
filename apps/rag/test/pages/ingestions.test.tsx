@@ -28,6 +28,7 @@ const TASKS = '/api/rag/documents/ingestions';
 const PANEL = '文件处理进度';
 const WRITING = '正在写入，已完成 430/866 条';
 const STALE = '暂时读不到最新进度，正在重试；下面是上一次读到的。';
+const UNREADABLE = '暂时读不到处理进度，稍后刷新再看。';
 const DISMISS = '放弃处理这份文件？';
 
 /** 每一次查任务列表的请求：看次数、参数，以及有没有被取消。 */
@@ -75,7 +76,12 @@ function serveIngestions(
   tasks: RagIngestionTaskVO[] = [],
   documents: DocumentVO[] = [],
 ) {
-  const backend = { tasks, documentReads: 0, offline: false };
+  const backend = {
+    tasks,
+    documentReads: 0,
+    offline: false,
+    dismissed: [] as string[],
+  };
   worker.use(
     http.get(DOCUMENTS, () => {
       backend.documentReads += 1;
@@ -89,7 +95,9 @@ function serveIngestions(
       const found = backend.tasks.filter(
         (task) =>
           (!knowledgeBase || task.knowledgeBase === knowledgeBase) &&
-          (sha256 ? task.fileSha256 === sha256 : task.status !== 'SUCCEEDED'),
+          (sha256
+            ? task.fileSha256 === sha256
+            : task.status !== 'SUCCEEDED' || !!task.graph?.skippedSourceCount),
       );
       return HttpResponse.json(ok(sha256 ? found.slice(0, 1) : found));
     }),
@@ -97,6 +105,11 @@ function serveIngestions(
       if (backend.offline) return HttpResponse.error();
       const task = backend.tasks.find((item) => item.id === params.id);
       return task ? HttpResponse.json(ok(task)) : failure(404, '任务不存在');
+    }),
+    http.delete(`${TASKS}/:id`, ({ params }) => {
+      backend.dismissed.push(String(params.id));
+      backend.tasks = backend.tasks.filter((task) => task.id !== params.id);
+      return HttpResponse.json(ok(true));
     }),
   );
   return backend;
@@ -276,11 +289,81 @@ test('the panel follows a file to the end, refreshes the document list and keeps
     await within(panel).findByRole('alert', {
       name: '处理完成，文档能检索；图谱缺 3 条',
     }),
-  ).toHaveTextContent('缺的是：第12行 / 片段1、第34行 / 片段1，还有 1 条');
+  ).toHaveTextContent(
+    '抽不出关系的是：第12行 / 片段1、第34行 / 片段1，还有 1 条',
+  );
   await waitFor(() => expect(backend.documentReads).toBe(3));
 
   await user.click(within(panel).getByRole('button', { name: '收起' }));
   expect(panel).not.toBeInTheDocument();
+  // 等服务端收到再结束，不让这个请求落到下一条用例里。
+  await waitFor(() => expect(backend.dismissed).toStrictEqual(['ing-1']));
+});
+
+/** 处理完、但图谱缺行的一条：服务端一直列着它，直到收起。 */
+const finishedWithGaps = () =>
+  ingestionTask({
+    status: 'SUCCEEDED',
+    stage: 'GRAPH',
+    searchable: true,
+    processedCount: 866,
+    graph: ingestionGraph({ status: 'SUCCEEDED', skippedSourceCount: 3 }),
+  });
+
+test('a finished file whose graph misses rows is listed until it is put away, a plain one needs no word to the server', async () => {
+  const running = ingestionTask({
+    id: 'ing-2',
+    sourceName: '说明书.pdf',
+    stage: 'GRAPH',
+    searchable: true,
+    graph: ingestionGraph(),
+  });
+  const backend = serveIngestions([finishedWithGaps(), running]);
+  const user = userEvent.setup();
+  await renderPage(<DocumentPage />);
+  const panel = await findPanel();
+  const card = (name: string) => within(panel).getByRole('group', { name });
+  expect(
+    within(card('人员表.xlsx')).getByText('处理完成，文档能检索；图谱缺 3 条'),
+  ).toBeVisible();
+
+  backend.tasks = [
+    finishedWithGaps(),
+    {
+      ...running,
+      status: 'SUCCEEDED',
+      graph: ingestionGraph({ status: 'SUCCEEDED' }),
+    },
+  ];
+  setVisibility('visible');
+  const plain = card('说明书.pdf');
+  await user.click(await within(plain).findByRole('button', { name: '收起' }));
+  expect(plain).not.toBeInTheDocument();
+
+  await user.click(
+    within(card('人员表.xlsx')).getByRole('button', { name: '收起' }),
+  );
+  expect(panel).not.toBeInTheDocument();
+  await waitFor(() => expect(backend.dismissed).toStrictEqual(['ing-1']));
+  // 收起之后再查一轮，服务端也不再列它。
+  await waitFor(() => expect(polls.length).toBeGreaterThan(3));
+  expect(screen.queryByRole('region', { name: PANEL })).toBeNull();
+});
+
+test('a file that could not be put away comes back with the reason', async () => {
+  serveIngestions([finishedWithGaps()]);
+  worker.use(http.delete(`${TASKS}/:id`, () => failure(500, '暂时收不起来')));
+  const notice = vi.spyOn(toast, 'error');
+  const user = userEvent.setup();
+  await renderPage(<DocumentPage />);
+  const panel = await findPanel();
+  await user.click(within(panel).getByRole('button', { name: '收起' }));
+  await waitFor(() =>
+    expect(notice.mock.calls).toStrictEqual([['暂时收不起来']]),
+  );
+  expect(
+    within(await findPanel()).getByText('处理完成，文档能检索；图谱缺 3 条'),
+  ).toBeVisible();
 });
 
 test('each unfinished file says how far it is, what it waits for or why it failed, and offers only what can be done', async () => {
@@ -291,8 +374,7 @@ test('each unfinished file says how far it is, what it waits for or why it faile
       sourceName: '限流.xlsx',
       status: 'WAITING',
       waitReason: 'RATE_LIMITED',
-      nextRunAt: new Date(2026, 11, 29, 16, 20).toISOString(),
-      updatedAt: new Date(2026, 11, 29, 16, 19).toISOString(),
+      nextRunAt: new Date(2099, 0, 1, 16, 20).toISOString(),
     }),
     ingestionTask({
       id: 'ing-3',
@@ -323,7 +405,7 @@ test('each unfinished file says how far it is, what it waits for or why it faile
   expect(actions('人员表.xlsx')).toStrictEqual(['放弃']);
   expect(
     card('限流.xlsx').getByRole('status', {
-      name: '模型接口限流，16:20 自动继续',
+      name: /^模型接口限流，1\/1\s16:20 自动继续$/,
     }),
   ).toBeVisible();
   expect(actions('限流.xlsx')).toStrictEqual(['放弃']);
@@ -435,6 +517,42 @@ test('an explicit rejection shows the reason the server gave, only in the sheet'
   expect(within(sheet).getByRole('button', { name: '上传' })).toBeEnabled();
 });
 
+test('a rejection from something in front of the service is said in plain words', async () => {
+  serveIngestions();
+  worker.use(
+    http.post(DOCUMENTS, () =>
+      HttpResponse.html('<h1>413</h1>', { status: 413 }),
+    ),
+  );
+  const user = userEvent.setup();
+  await renderPage(<DocumentPage />);
+  const sheet = await sendFile(user);
+  expect(
+    await within(sheet).findByRole('alert', { name: '没有上传成功' }),
+  ).toHaveTextContent('服务器拒绝了这次上传（HTTP 413）');
+});
+
+test('after a server error the file is looked up first: without a task the reason is shown, with one the progress', async () => {
+  const backend = serveIngestions();
+  let saved = false;
+  worker.use(
+    http.post(DOCUMENTS, () => {
+      if (saved) backend.tasks = [ingestionTask()];
+      return failure(500, '系统繁忙');
+    }),
+  );
+  const user = userEvent.setup();
+  await renderPage(<DocumentPage />);
+  const sheet = await sendFile(user);
+  expect(
+    await within(sheet).findByRole('alert', { name: '没有上传成功' }),
+  ).toHaveTextContent('系统繁忙');
+
+  saved = true;
+  await user.click(within(sheet).getByRole('button', { name: '上传' }));
+  expect(await within(sheet).findByText(WRITING)).toBeVisible();
+});
+
 test('when the answer gets lost, the file is looked up by its digest and the progress goes on', async () => {
   const backend = serveIngestions();
   const notice = vi.spyOn(toast, 'error');
@@ -512,6 +630,21 @@ test('a failed progress read keeps the last result without a toast, and the next
     await within(panel).findByText('正在写入，已完成 500/866 条'),
   ).toBeVisible();
   expect(within(panel).queryByText(STALE)).toBeNull();
+});
+
+test('when nothing could be read yet the page says so, and refreshing the list reads the files again', async () => {
+  const backend = serveIngestions([ingestionTask()]);
+  // 没有权限这类失败不会自己再查，进度只能靠刷新读回来。
+  worker.use(http.get(TASKS, () => failure(403, '没有权限'), { once: true }));
+  const user = userEvent.setup();
+  await renderPage(<DocumentPage />);
+  expect(await screen.findByRole('alert', { name: UNREADABLE })).toBeVisible();
+  expect(screen.queryByRole('region', { name: PANEL })).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: '刷新' }));
+  expect(within(await findPanel()).getByText(WRITING)).toBeVisible();
+  expect(screen.queryByText(UNREADABLE)).toBeNull();
+  await waitFor(() => expect(backend.documentReads).toBe(2));
 });
 
 test('the page asks again by itself, rests while it is hidden, asks at once when it is back and stops when it is left', async () => {

@@ -28,8 +28,8 @@ type Loaded = {
 const NO_TASKS: readonly RagIngestionTaskVO[] = [];
 
 /**
- * 文档页的后台处理任务：读取处理中和失败的，有进行中的就接着查；页面看不见时停，重新可见时立刻查一次。
- * 卸载、换租户、换知识库时取消，旧范围的结果不接纳。处理完的留在页面上，直到收起或离开。
+ * 文档页的后台处理任务：读取处理中、失败和图谱缺行还没收起的，有进行中的就接着查；页面看不见时停，
+ * 重新可见时立刻查一次。卸载、换租户、换知识库时取消，旧范围的结果不接纳。处理完的留在页面上，直到收起或离开。
  */
 export function useRagIngestions({
   scope,
@@ -136,16 +136,28 @@ export function useRagIngestions({
     }
   };
 
-  /** 处理完的只在本页收起，服务端的记录不动。 */
+  /**
+   * 收起处理完的。图谱缺行的服务端会一直列着，要告诉它不用再列；没告诉成的，下面重新查一次又会出现，
+   * 原因由请求层提示。
+   */
   const hide = (task: RagIngestionTaskVO) => {
+    // 先停下还在路上的查询：它的结果里还有这一条，会把它放回来。
+    gate.current.cancel();
     remove(task);
-    poll();
+    if (!task.graph?.skippedSourceCount) {
+      poll();
+      return;
+    }
+    void dismissRagIngestion(task.id)
+      .catch(() => undefined)
+      .finally(poll);
   };
 
   const current = loaded?.scope === scope ? loaded : undefined;
   return {
     tasks: current?.tasks ?? NO_TASKS,
     stale: current?.stale ?? false,
+    refresh: poll,
     track,
     retry,
     dismiss,

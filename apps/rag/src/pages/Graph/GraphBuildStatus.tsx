@@ -21,8 +21,8 @@ import type {
 } from '../../services/types.ts';
 
 /**
- * 图谱构建状态（照 1.2.4 的 GraphBuildStatus）：进度、失败时说明仍显示已发布图谱；建成但有跳过的，写明缺哪几条；
- * 提交结果不明时只给“查回提交结果”，状态读取失败时给“重试读取状态”。
+ * 图谱构建状态（照 1.2.4 的 GraphBuildStatus）：进度、失败时说明仍显示已发布图谱；有抽不出关系的，建成了写明
+ * 缺哪几条，没建成写明是哪几条；提交结果不明时只给“查回提交结果”，状态读取失败时给“重试读取状态”。
  */
 export function GraphBuildStatus({
   build,
@@ -100,10 +100,16 @@ export function GraphBuildStatus({
           </span>
         ) : null}
       </div>
-      {build?.status === 'SUCCEEDED' && build.skippedSourceCount ? (
+      {build?.skippedSourceCount &&
+      (build.status === 'SUCCEEDED' || build.status === 'FAILED') ? (
         <Notice
           tone="warning"
-          title={t('graph.build.missing', { count: build.skippedSourceCount })}
+          title={t(
+            build.status === 'SUCCEEDED'
+              ? 'graph.build.missing'
+              : 'graph.build.unextracted',
+            { count: build.skippedSourceCount },
+          )}
           description={skippedText(
             build.skippedSourceCount,
             build.skippedSources ?? [],

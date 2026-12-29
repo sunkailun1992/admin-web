@@ -35,7 +35,8 @@ export const uploadRagDocument = (data: FormData, signal?: AbortSignal) =>
   });
 
 /**
- * 后台处理任务，新的在前。不带 fileSha256 时只有处理中和失败的；带了是这份文件最近的一条（含已完成的）。
+ * 后台处理任务，新的在前。不带 fileSha256 时是处理中、失败和处理完但图谱缺行还没收起的；
+ * 带了是这份文件最近的一条（含已完成的）。
  * 页面反复查，失败时保留上一次结果，不逐次弹提示；按编号查同。
  */
 export const listRagIngestions = (
@@ -68,7 +69,7 @@ export const retryRagIngestion = (id: string) =>
     url: `/api/rag/documents/ingestions/${segment(id)}/retries`,
   });
 
-/** 放弃任务。 */
+/** 放弃任务；处理完但图谱缺行的，用它告诉服务端不用再列。 */
 export const dismissRagIngestion = (id: string) =>
   rag<boolean>({
     method: 'DELETE',

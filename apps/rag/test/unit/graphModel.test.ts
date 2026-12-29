@@ -434,21 +434,21 @@ test('the skipped text names each place once and only counts the ones that are n
     skipped('人员表.xlsx', '第34行 / 片段1'),
   ];
   expect(model.skippedText(2, rows, t)).toBe(
-    '缺的是：第12行 / 片段1、第34行 / 片段1',
+    '抽不出关系的是：第12行 / 片段1、第34行 / 片段1',
   );
   expect(model.skippedText(23, rows, t)).toBe(
-    '缺的是：第12行 / 片段1、第34行 / 片段1，还有 21 条',
+    '抽不出关系的是：第12行 / 片段1、第34行 / 片段1，还有 21 条',
   );
   // 同一处只写一次，剩下的算进“还有几条”。
   expect(model.skippedText(2, [rows[0]!, rows[0]!], t)).toBe(
-    '缺的是：第12行 / 片段1，还有 1 条',
+    '抽不出关系的是：第12行 / 片段1，还有 1 条',
   );
   // 图谱页的一次构建跨多份文档，要带上是哪一份；没有位置时用名称。
   expect(model.skippedText(2, rows, t, true)).toBe(
-    '缺的是：人员表.xlsx · 第12行 / 片段1、人员表.xlsx · 第34行 / 片段1',
+    '抽不出关系的是：人员表.xlsx · 第12行 / 片段1、人员表.xlsx · 第34行 / 片段1',
   );
   expect(model.skippedText(1, [skipped('说明.docx', null)], t)).toBe(
-    '缺的是：说明.docx',
+    '抽不出关系的是：说明.docx',
   );
   expect(model.skippedText(3, [], t)).toBe(undefined);
 });

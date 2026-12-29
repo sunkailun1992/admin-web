@@ -28,6 +28,7 @@
     "checking": "没收到回应，正在核对有没有传成功",
     "accepted": "文件已经传到了，可以关掉这个窗口，处理会继续；进度在文档列表上方看。",
     "rejected": "没有上传成功",
+    "refused": "服务器拒绝了这次上传（HTTP {{status}}）",
     "notReceived": "没有传成功，可以重新上传",
     "notReceivedDescription": "服务器没有收到这份文件。可能是网络断了一下，或者选好之后文件又改过；重新选一次文件再传就行。",
     "unknown": "还不确定有没有传成功",
@@ -41,6 +42,7 @@
   "ingestion": {
     "panel": "文件处理进度",
     "stale": "暂时读不到最新进度，正在重试；下面是上一次读到的。",
+    "unreadable": "暂时读不到处理进度，稍后刷新再看。",
     "stepsLabel": "处理步骤",
     "steps": {
       "PARSE": "解析文件",
@@ -75,6 +77,7 @@
         "RATE_LIMITED": "模型接口限流",
         "UPSTREAM_UNAVAILABLE": "用到的服务暂时连不上",
         "GRAPH_RETRY": "图谱还没建成",
+        "GRAPH_BUSY": "图谱服务正忙",
         "UNKNOWN": "暂时停下了"
       },
       "at": "{{reason}}，{{time}} 自动继续",
@@ -94,7 +97,7 @@
     "dismiss": "放弃",
     "dismissConfirm": "放弃处理这份文件？",
     "dismissDescription": "放弃后不再处理这份文件，已写入的部分会清掉，旧版本不受影响；以后要用，重新上传就行。",
-    "dismissSearchableDescription": "文档已经能检索，放弃不影响检索；图谱不再接着做。",
+    "dismissSearchableDescription": "文档已经能检索，放弃不影响检索；已经开始的这一次图谱会做完，之后不再重试。",
     "dismissed": "已放弃",
     "dismissFailed": "没能放弃，请刷新后再试",
     "hide": "收起"
@@ -261,8 +264,9 @@
       "progress": "已处理文档 {{processed}} / {{total}}",
       "sourceProgress": "已处理 {{processed}}/{{total}} 条",
       "missing": "图谱缺 {{count}} 条",
-      "missingPlaces": "缺的是：{{places}}",
-      "missingPlacesAndMore": "缺的是：{{places}}，还有 {{more}} 条",
+      "unextracted": "有 {{count}} 条抽不出合格的关系",
+      "missingPlaces": "抽不出关系的是：{{places}}",
+      "missingPlacesAndMore": "抽不出关系的是：{{places}}，还有 {{more}} 条",
       "missingSeparator": "、",
       "keptPublished": "本次未构建成功，继续显示已发布图谱",
       "details": "查看构建详情",

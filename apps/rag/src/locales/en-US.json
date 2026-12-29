@@ -28,6 +28,7 @@
     "checking": "No response received; checking whether the file arrived",
     "accepted": "The file has arrived. You can close this window and processing continues; see the progress above the document list.",
     "rejected": "The upload did not succeed",
+    "refused": "The server refused this upload (HTTP {{status}})",
     "notReceived": "The file did not arrive; you can upload it again",
     "notReceivedDescription": "The server did not receive this file. The network may have dropped, or the file changed after it was chosen; choose it again and upload.",
     "unknown": "Not sure yet whether the file arrived",
@@ -41,6 +42,7 @@
   "ingestion": {
     "panel": "File processing",
     "stale": "The latest progress cannot be read right now; retrying. This is what was last read.",
+    "unreadable": "The processing progress cannot be read right now; refresh later.",
     "stepsLabel": "Processing steps",
     "steps": {
       "PARSE": "Parse the file",
@@ -75,6 +77,7 @@
         "RATE_LIMITED": "The model API is rate limited",
         "UPSTREAM_UNAVAILABLE": "A service it needs cannot be reached",
         "GRAPH_RETRY": "The graph is not built yet",
+        "GRAPH_BUSY": "The graph service is busy",
         "UNKNOWN": "Processing is paused"
       },
       "at": "{{reason}}; continues at {{time}}",
@@ -94,7 +97,7 @@
     "dismiss": "Discard",
     "dismissConfirm": "Stop processing this file?",
     "dismissDescription": "Processing stops and what was written is removed; older versions are not affected. Upload the file again if you need it.",
-    "dismissSearchableDescription": "The document stays searchable; only the graph is no longer built.",
+    "dismissSearchableDescription": "The document stays searchable. A graph build that has already started will finish; it is not retried after that.",
     "dismissed": "Discarded",
     "dismissFailed": "It could not be discarded; refresh and try again",
     "hide": "Hide"
@@ -261,8 +264,9 @@
       "progress": "Processed documents {{processed}} / {{total}}",
       "sourceProgress": "Processed {{processed}} of {{total}} items",
       "missing": "Items missing from the graph: {{count}}",
-      "missingPlaces": "Missing: {{places}}",
-      "missingPlacesAndMore": "Missing: {{places}} and {{more}} more",
+      "unextracted": "Items without valid relations: {{count}}",
+      "missingPlaces": "No valid relations in: {{places}}",
+      "missingPlacesAndMore": "No valid relations in: {{places}} and {{more}} more",
       "missingSeparator": ", ",
       "keptPublished": "This build did not succeed; the published graph is still shown",
       "details": "View build details",

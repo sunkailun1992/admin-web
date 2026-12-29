@@ -50,7 +50,7 @@ export type RagIngestionStatus =
 export type RagIngestionStage = 'PARSE' | 'EMBED' | 'ACTIVATE' | 'GRAPH';
 
 export type RagIngestionWaitReason =
-  'RATE_LIMITED' | 'UPSTREAM_UNAVAILABLE' | 'GRAPH_RETRY';
+  'RATE_LIMITED' | 'UPSTREAM_UNAVAILABLE' | 'GRAPH_RETRY' | 'GRAPH_BUSY';
 
 /** 图谱里没能抽出合格关系、被跳过的切片。 */
 export type GraphSkippedSource = {

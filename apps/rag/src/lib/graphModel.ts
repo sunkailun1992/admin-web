@@ -155,7 +155,7 @@ export function readSkippedSources(value: unknown): GraphSkippedSource[] {
 }
 
 /**
- * 写明图谱缺的是哪几条：按位置列，同样的只写一次，没列出来的只报数；一处位置都没有时不写。
+ * 写明抽不出关系的是哪几条：按位置列，同样的只写一次，没列出来的只报数；一处位置都没有时不写。
  * withName 时带上来源名称（图谱页的一次构建跨多份文档）。
  */
 export function skippedText(

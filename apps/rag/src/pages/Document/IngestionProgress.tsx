@@ -122,7 +122,16 @@ export function IngestionProgress({
         <Notice
           tone={summary.tone}
           title={summary.title}
-          description={summary.description}
+          description={
+            summary.detail ? (
+              <>
+                <p>{summary.description}</p>
+                <p>{summary.detail}</p>
+              </>
+            ) : (
+              summary.description
+            )
+          }
         />
       )}
       {progress ? (
