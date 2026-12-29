@@ -163,6 +163,71 @@ test('skipErrorHandler returns the envelope as is and neither notifies nor redir
   expect(calls).toStrictEqual({ unauthorized: 0, notified: [] });
 });
 
+test('skipErrorNotify keeps the ApiError but shows no notice for HTTP, network and envelope failures', async () => {
+  server.use(
+    http.get('/api/rag/documents/ingestions', () =>
+      HttpResponse.json(
+        { success: false, code: 'B0500', errorMessage: '服务暂时不可用' },
+        { status: 503 },
+      ),
+    ),
+    http.get('/api/rag/documents/ingestions/network', () =>
+      HttpResponse.error(),
+    ),
+    http.get('/api/rag/documents/ingestions/envelope', () =>
+      HttpResponse.json({
+        success: false,
+        code: 'A0404',
+        errorMessage: '任务不存在',
+        data: null,
+      }),
+    ),
+  );
+  const { client, calls } = makeClient();
+  const read = (url: string) =>
+    client
+      .get(url, { skipErrorNotify: true })
+      .catch((e: unknown) => e) as Promise<ApiError>;
+  const failed = await read('/api/rag/documents/ingestions');
+  expect(failed).toBeInstanceOf(ApiError);
+  expect([failed.message, failed.status, failed.code]).toStrictEqual([
+    '服务暂时不可用',
+    503,
+    'B0500',
+  ]);
+  const network = await read('/api/rag/documents/ingestions/network');
+  expect(network).toBeInstanceOf(ApiError);
+  expect(network.status).toBeUndefined();
+  // 200 里的业务失败照常拒绝，不把失败的响应当成功交出去。
+  const envelope = await read('/api/rag/documents/ingestions/envelope');
+  expect(envelope).toBeInstanceOf(ApiError);
+  expect([envelope.message, envelope.code]).toStrictEqual([
+    '任务不存在',
+    'A0404',
+  ]);
+  expect(calls).toStrictEqual({ unauthorized: 0, notified: [] });
+  // 只对带了这一项的请求生效，同一个客户端的其他请求照常提示。
+  await client
+    .get('/api/rag/documents/ingestions/envelope')
+    .catch(() => undefined);
+  expect(calls.notified).toStrictEqual(['任务不存在']);
+});
+
+test('skipErrorNotify still redirects on 401', async () => {
+  server.use(
+    http.get(
+      '/api/rag/documents/ingestions',
+      () => new HttpResponse(null, { status: 401 }),
+    ),
+  );
+  const { client, calls } = makeClient();
+  const error = (await client
+    .get('/api/rag/documents/ingestions', { skipErrorNotify: true })
+    .catch((e: unknown) => e)) as ApiError;
+  expect(error.status).toBe(401);
+  expect(calls).toStrictEqual({ unauthorized: 1, notified: [] });
+});
+
 test('canceled requests are silent', async () => {
   server.use(
     http.get('/auth/manage/tenants', async () => {

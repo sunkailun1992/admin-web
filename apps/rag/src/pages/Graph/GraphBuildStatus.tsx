@@ -10,14 +10,18 @@ import { ChevronDown } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Notice } from '../../components/Notice.tsx';
-import { graphBuildMeta } from '../../lib/graphModel.ts';
+import {
+  graphBuildMeta,
+  isBuildPending,
+  skippedText,
+} from '../../lib/graphModel.ts';
 import type {
   GraphBuild,
   GraphBuildStatus as Status,
 } from '../../services/types.ts';
 
 /**
- * 图谱构建状态（照 1.2.4 的 GraphBuildStatus）：进度、失败时说明仍显示已发布图谱；
+ * 图谱构建状态（照 1.2.4 的 GraphBuildStatus）：进度、失败时说明仍显示已发布图谱；建成但有跳过的，写明缺哪几条；
  * 提交结果不明时只给“查回提交结果”，状态读取失败时给“重试读取状态”。
  */
 export function GraphBuildStatus({
@@ -81,6 +85,14 @@ export function GraphBuildStatus({
             })}
           </span>
         ) : null}
+        {build && isBuildPending(build.status) && build.sourceCount ? (
+          <span className="rag:text-muted-foreground">
+            {t('graph.build.sourceProgress', {
+              processed: build.processedSourceCount,
+              total: build.sourceCount,
+            })}
+          </span>
+        ) : null}
         {build &&
         (build.status === 'FAILED' || build.status === 'CANCELLED') ? (
           <span className="rag:text-amber-700 rag:dark:text-amber-300">
@@ -88,6 +100,18 @@ export function GraphBuildStatus({
           </span>
         ) : null}
       </div>
+      {build?.status === 'SUCCEEDED' && build.skippedSourceCount ? (
+        <Notice
+          tone="warning"
+          title={t('graph.build.missing', { count: build.skippedSourceCount })}
+          description={skippedText(
+            build.skippedSourceCount,
+            build.skippedSources ?? [],
+            t,
+            true,
+          )}
+        />
+      ) : null}
       {build ? (
         <Collapsible>
           <CollapsibleTrigger asChild>

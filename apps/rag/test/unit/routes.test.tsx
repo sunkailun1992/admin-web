@@ -59,6 +59,14 @@ test('the standalone dev shell redirects /rag-knowledge to the document page', a
         fixtures['GET /api/rag/documents'] as Record<string, unknown>,
       ),
     ),
+    http.get('/api/rag/documents/ingestions', () =>
+      HttpResponse.json(
+        fixtures['GET /api/rag/documents/ingestions'] as Record<
+          string,
+          unknown
+        >,
+      ),
+    ),
   );
   render(<StandaloneShell remote={routes} client={client} />);
   expect(

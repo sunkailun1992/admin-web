@@ -3,7 +3,8 @@ import { setSelectedTenantId } from '@admin-web/auth';
 import { setupMsw } from '@admin-web/test-utils';
 import type { InternalAxiosRequestConfig } from 'axios';
 import { http, HttpResponse } from 'msw';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { client } from '../../src/http.ts';
 import * as rag from '../../src/services/rag.ts';
 
@@ -31,7 +32,10 @@ beforeEach(() => {
     return config;
   });
 });
-afterEach(() => client.interceptors.request.eject(interceptor));
+afterEach(() => {
+  client.interceptors.request.eject(interceptor);
+  vi.restoreAllMocks();
+});
 
 function record(data: unknown = null) {
   const wire: Wire[] = [];
@@ -76,7 +80,7 @@ test('the document list uses the gateway RAG path with the knowledge base query'
   expect(wire.every((call) => call.tenant === 't1')).toBe(true);
 });
 
-test('the document upload keeps multipart data and the ingestion timeout', async () => {
+test('the document upload keeps multipart data and only waits for the file to arrive', async () => {
   const wire = record();
   const data = new FormData();
   data.set('knowledgeBase', 'fixture-kb');
@@ -87,7 +91,71 @@ test('the document upload keeps multipart data and the ingestion timeout', async
     body: { knowledgeBase: 'fixture-kb' },
   });
   expect(configs[0]!.data).toBe(data);
-  expect(configs[0]!.timeout).toBe(600_000);
+  expect(configs[0]!.timeout).toBe(300_000);
+  // 失败原因由上传侧栏显示，不再另弹一条。
+  expect(configs[0]!.skipErrorNotify).toBe(true);
+});
+
+test('ingestion tasks are listed, read, retried and discarded under the document path', async () => {
+  const wire = record();
+  await rag.listRagIngestions();
+  await rag.listRagIngestions({
+    knowledgeBase: 'fixture-kb',
+    fileSha256: 'a'.repeat(64),
+  });
+  await rag.getRagIngestion('ing/a b?x');
+  await rag.retryRagIngestion('ing/a b?x');
+  await rag.dismissRagIngestion('ing/a b?x');
+  expect(
+    wire.map(({ method, path, params }) => ({ method, path, params })),
+  ).toStrictEqual([
+    { method: 'GET', path: '/api/rag/documents/ingestions', params: {} },
+    {
+      method: 'GET',
+      path: '/api/rag/documents/ingestions',
+      params: { knowledgeBase: 'fixture-kb', fileSha256: 'a'.repeat(64) },
+    },
+    {
+      method: 'GET',
+      path: '/api/rag/documents/ingestions/ing%2Fa%20b%3Fx',
+      params: {},
+    },
+    {
+      method: 'POST',
+      path: '/api/rag/documents/ingestions/ing%2Fa%20b%3Fx/retries',
+      params: {},
+    },
+    {
+      method: 'DELETE',
+      path: '/api/rag/documents/ingestions/ing%2Fa%20b%3Fx',
+      params: {},
+    },
+  ]);
+  expect(wire.every((call) => call.tenant === 't1')).toBe(true);
+});
+
+test('failed progress reads and uploads stay quiet, a failed retry or discard is shown', async () => {
+  const notice = vi.spyOn(toast, 'error');
+  server.use(
+    http.all('*', () =>
+      HttpResponse.json(
+        { success: false, code: 'B0500', errorMessage: '合成失败' },
+        { status: 409 },
+      ),
+    ),
+  );
+  // 反复查的与上传的失败由页面自己显示，不逐次弹提示。
+  for (const run of [
+    () => rag.listRagIngestions(),
+    () => rag.getRagIngestion('ing-1'),
+    () => rag.uploadRagDocument(new FormData()),
+  ])
+    await expect(run()).rejects.toThrow('合成失败');
+  expect(notice).not.toHaveBeenCalled();
+  // 用户点的重试与放弃照常提示后端给的原因。
+  await expect(rag.retryRagIngestion('ing-1')).rejects.toThrow('合成失败');
+  await expect(rag.dismissRagIngestion('ing-1')).rejects.toThrow('合成失败');
+  expect(notice.mock.calls).toStrictEqual([['合成失败'], ['合成失败']]);
 });
 
 test('list, upload and retrieval forward the caller signal', async () => {
@@ -252,6 +320,8 @@ test('every request takes an aborted signal as a cancellation', async () => {
   for (const run of [
     () => rag.listRagDocuments('kb', signal),
     () => rag.uploadRagDocument(new FormData(), signal),
+    () => rag.listRagIngestions({}, signal),
+    () => rag.getRagIngestion('ing-1', signal),
     () => rag.listRagDocumentChunks('doc', {}, signal),
     () => rag.retrieveRagKnowledge({ query: 'q' }, signal),
     () => rag.queryRagKnowledgeGraph({}, signal),

@@ -19,6 +19,11 @@
       }
     ]
   },
+  "GET /api/rag/documents/ingestions": {
+    "success": true,
+    "code": "00000",
+    "data": []
+  },
   "GET /api/rag/graphs": {
     "success": true,
     "code": "00000",
@@ -64,7 +69,11 @@
         "documentCount": 1,
         "processedDocumentCount": 1,
         "nodeCount": 2,
-        "edgeCount": 1
+        "edgeCount": 1,
+        "sourceCount": 3,
+        "processedSourceCount": 3,
+        "skippedSourceCount": 0,
+        "skippedSources": []
       }
     }
   }

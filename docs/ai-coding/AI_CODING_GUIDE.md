@@ -115,7 +115,7 @@ X-Tenant-Id: <选中的租户>
 X-Release-Version / X-Traffic-Lane  # 灰度头，取本应用构建时的 VITE_* 变量
 ```
 
-- 后端统一响应 `success=false` 时抛错并展示 `errorMessage` 或 `msg`（原样显示，不改写）；需要页面自己处理的请求传 `skipErrorHandler`。
+- 后端统一响应 `success=false` 时抛错并展示 `errorMessage` 或 `msg`（原样显示，不改写）；需要页面自己处理的请求传 `skipErrorHandler`；只是不弹提示的（后台反复查、原因由页面自己显示）传 `skipErrorNotify`，401 照常跳登录，失败照常以 `ApiError` 拒绝。
 - 任何请求 401 都整页跳网关登录入口；403 显示后端给的说明（如 CSRF 令牌失效、无权访问所请求的租户）。
 - 页面与接口同源：开发与预览时 Vite 代理把业务前缀与 `/oauth2`、`/login/oauth2`、`/logout` 转给网关（保留 Host）；当前用户中心 service path 为 `/auth/**`。
 - 写操作结果不确定（超时、断网）时只读查回，不自动重发；需要幂等的写操作带不透明请求号（见 README「功能说明」）。

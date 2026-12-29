@@ -110,7 +110,7 @@ docs/ai-coding/    AI 编码规范
 | AI 模型路由 | `/ai/model` | ai | `GET/PUT /api/ai/model-selection` |
 | 模型与能力 | `/configuration/models` | ai | `GET /api/ai/model-control-plane`；复用模型路由 |
 | 文件存储 | `/configuration/storage` | ai | `GET /api/ai/storage-capabilities`、`GET/POST /api/ai/storage-configurations`、`PUT/DELETE /{id}`、`GET/PUT /api/ai/storage-settings`、显式探测与操作只读查回 |
-| 知识文档 | `/rag-knowledge/documents` | rag | `POST/GET /api/rag/documents`、校验、停用、切片与检索接口 |
+| 知识文档 | `/rag-knowledge/documents` | rag | `POST/GET /api/rag/documents`、后台处理任务 `/api/rag/documents/ingestions/**`、校验、停用、切片与检索接口 |
 | 知识图谱 | `/rag-knowledge/graph` | rag | `GET /api/rag/graphs`、`POST /api/rag/graphs/sync`、构建与提交查回 |
 
 ## 后端约定
@@ -235,7 +235,9 @@ pnpm turbo gen remote                                  # 新建子应用
 
 列表工作台按知识库查询，可搜索标题、来源文件或编码，筛选状态与格式；上传、检索测试与命中来源使用独立的侧边面板。列表分页与筛选作用于已载入数据。检索必须明确提交，默认返回 6 条、可选 1–20 条；服务不可用不会显示成“没有匹配”。身份或知识库切换会中止旧请求并忽略迟到结果。
 
-上传接受 XLSX、DOCX、PDF、PNG、JPG/JPEG，单文件最多 20 MiB；选择与提交时都校验扩展名、大小、文件名与浏览器报告的 MIME，没有可靠 MIME 时交给后端核对文件头。前置校验不替代后端权限、租户隔离与内容安全检查。上传用 `POST /api/rag/documents` multipart 契约；配套后端可追加 `graphBuild/graphStatus`，向量成功与图谱排队或失败分别提示，超时不自动重发。
+上传接受 XLSX、DOCX、PDF、PNG、JPG/JPEG，单文件最多 20 MiB；选择与提交时都校验扩展名、大小、文件名与浏览器报告的 MIME，没有可靠 MIME 时交给后端核对文件头。前置校验不替代后端权限、租户隔离与内容安全检查。`POST /api/rag/documents`（multipart）把文件存成后台任务就返回 202，请求只等文件送到（最多 5 分钟），传完就可以关掉侧栏。后端明确拒绝时显示它给的原因；没收到回应时按文件的 SHA-256 查 `GET /api/rag/documents/ingestions?fileSha256=...`，查到就接着显示进度，查不到就说明没有传成功、可以重新上传，不自动重发。
+
+处理分四步：解析、写入向量、校验并启用、生成图谱。启用之后就能检索，图谱没建成也不影响检索。文档列表上方列出处理中和失败的文件，刷新页面后还在，没有时不占位：等待中的写明原因和下次继续的时间；失败的显示原因，能重试的给“重试”；没处理完的都可以“放弃”（要确认）；图谱有跳过的，写明缺几条、是哪几条。有文件在解析、写入、启用时每 2 秒查一次，只剩图谱或等待时每 5 秒一次；没有进行中的、或页面看不见时不查，重新可见时立刻查一次。查询失败不弹提示，保留上一次结果继续查；换租户、换知识库或离开页面时取消。
 
 “切片检视”读取 `GET /api/rag/documents/{documentId}/chunks?limit=20&cursor=...`，按后端不透明游标续读并缓存上一页，展示真实保存的来源名称、定位、章节、页码、区块类型、坐标、重复来源、OCR 能力（文字识别、表格结构、版面分析；`false` 显示“不支持”，缺失显示“未提供”）与切片正文。
 
@@ -243,7 +245,7 @@ pnpm turbo gen remote                                  # 新建子应用
 
 ### 知识图谱
 
-图谱用 Cytoscape.js 绘制：当前结果节点定位、缩放、适配与全屏（原生全屏，不可用时最大化）；节点与关系详情分为来源证据、属性与当前结果关联；图例与截断信息靠近画布，构建状态区分任务与已发布结果。选择节点不重建画布，视图按钮不触发构建。
+图谱用 Cytoscape.js 绘制：当前结果节点定位、缩放、适配与全屏（原生全屏，不可用时最大化）；节点与关系详情分为来源证据、属性与当前结果关联；图例与截断信息靠近画布，构建状态区分任务与已发布结果；引擎给了条数时，构建中显示已处理几条，建成后有跳过的写明缺几条、是哪几条（旧引擎没有这些字段，就不显示）。选择节点不重建画布，视图按钮不触发构建。
 
 读到 `backend=neo4j` 后展示 LlamaIndex 抽取、Neo4j 保存的 `ENTITY` 实体与 `RELATED_TO` 关系（以 `label` 显示具体语义），只提供实体筛选；旧后端的总览继续查看文档与概念，结构明细展示区段与记录。来源证据读 `properties.sources[]`、`sourceCount`、`sourceTruncated`，每项最多显示 8 条公开来源，摘录按普通文本最多 2000 字，`evidenceTruncated`、`evidenceNormalized` 分别提示已截断、格式已归一。证据带 `documentId` 且有 `menu:rag:document + rag:document:manage` 时可打开文档切片。
 
@@ -251,6 +253,7 @@ pnpm turbo gen remote                                  # 新建子应用
 
 ## 版本记录
 
+- `1.2.9`：知识文档的上传改成后台处理，随 rag 1.8.1。文件传完就返回，列表上方显示每个文件处理到哪一步、在等什么、几点继续；失败的能重试或放弃，刷新页面后还在；图谱跳过了哪几条也写明。要和 rag 1.8.1 一起上线：上传接口的返回结构变了，新旧混用时上传会报错。`@admin-web/api` 的请求加了可选参数 `skipErrorNotify`（出错不弹提示），所以先上线主应用，再上线 rag 子应用。
 - `1.2.8`：三套构建环境（dev、test、prod）并成一套，随后端合并成一个环境。各应用只剩一份 `.env`，构建只剩 `pnpm build`，`build:dev`、`build:test` 去掉，`test:e2e:test` 改名 `test:e2e:live`。子应用清单只剩构建用的 `apps.json` 与开发服务器用的 `apps.dev.json`；预览与浏览器测试改为照部署后的样子从 `/remotes/<名称>/` 加载子应用，测的就是要上线的那份产物；预览端口收成一份 `apps/shell/preview-ports.json`。页面与接口不变。
 - `1.2.7`：ai 的存储类型去掉 MinIO（随 ai 2.1.5：NAS 上的 MinIO 换成了 RustFS，按“S3 兼容存储”配置；阿里云 OSS、腾讯 COS 不变）。旧版 ai 仍返回的 MinIO 能力在页面里滤掉，读到 MinIO 类型的配置按无效类型报错。另修了模型页一个用例的时序问题（选完供应商先等“确认变更”启用再点）。
 - `1.2.5`：按国际主流整个重写（本文件开头）。对使用者：菜单、页面、接口、登录与权限不变；对开发者：技术栈、目录与命令全部更换，旧的 Umi 写法不再适用。回退即部署 1.2.4 的产物，后端与网关不需要配合改动。

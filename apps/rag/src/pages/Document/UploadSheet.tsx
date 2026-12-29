@@ -4,7 +4,6 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  DescriptionList,
   Field,
   FieldDescription,
   FieldError,
@@ -33,13 +32,21 @@ import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { Notice } from '../../components/Notice.tsx';
 import { createDocumentRequestGate } from '../../lib/documentModel.ts';
-import { uploadGraphNotice } from '../../lib/graphModel.ts';
+import {
+  findUploadedTask,
+  isIngestionActive,
+  readRagIngestion,
+  uploadRejection,
+  type UploadAttempt,
+} from '../../lib/ingestionModel.ts';
 import {
   RAG_UPLOAD_ACCEPT,
   validateRagUpload,
 } from '../../lib/uploadValidation.ts';
-import { uploadRagDocument } from '../../services/rag.ts';
-import type { DocumentIngestionVO } from '../../services/types.ts';
+import { listRagIngestions, uploadRagDocument } from '../../services/rag.ts';
+import type { RagIngestionTaskVO } from '../../services/types.ts';
+import { IngestionProgress } from './IngestionProgress.tsx';
+import { useLatest } from './useLatest.ts';
 
 const CODE = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_KNOWLEDGE_BASE = 'general-knowledge';
@@ -50,13 +57,11 @@ type UploadValues = {
   documentCode: string;
 };
 
-function useLatest<T>(value: T) {
-  const ref = useRef(value);
-  useEffect(() => {
-    ref.current = value;
-  }, [value]);
-  return ref;
-}
+/** 没传成功：服务端拒绝了（带原因）、服务端没收到、说不准（可以再查一次）。 */
+type UploadFailure =
+  | { kind: 'rejected'; message: string }
+  | { kind: 'notReceived' }
+  | { kind: 'unknown'; attempt: UploadAttempt; error: unknown };
 
 function TextInput({
   control,
@@ -100,28 +105,39 @@ function TextInput({
 }
 
 /**
- * 上传知识文档（照 1.2.4 的 UploadDocumentDrawer）：上传前做前置校验；结果按“已写入且校验通过”才算成功，
- * 结果不明时提示先刷新列表核对；图谱构建单独提示，不影响已通过的向量上传。上传中不能关闭。
+ * 上传知识文档：上传前做前置校验；文件传到服务端就存成后台任务，这里接着显示它的进度，随时可以关。
+ * 只有正在传文件、或没收到回应正在核对的那几秒不能关。失败时显示后端给的原因；没收到回应的先查任务，
+ * 查到就接着显示，不让用户自己去猜。
  */
 export function UploadSheet({
   knowledgeBase,
   identityScope,
+  tasks,
+  stale,
   onClose,
-  onUploaded,
+  onAccepted,
+  onRetry,
+  onDismiss,
 }: {
   knowledgeBase?: string;
   identityScope: string;
+  /** 页面正在跟的任务；刚传上去的那一条从里面取，进度跟着页面更新。 */
+  tasks: readonly RagIngestionTaskVO[];
+  /** 最近一次没读到，进度是上一次的结果。 */
+  stale: boolean;
   onClose: () => void;
-  onUploaded: () => void;
+  onAccepted: (task: RagIngestionTaskVO) => void;
+  onRetry: (task: RagIngestionTaskVO) => Promise<void>;
+  onDismiss: (task: RagIngestionTaskVO) => Promise<void>;
 }) {
   const { t } = useTranslation('rag');
   const { t: tc } = useTranslation('common');
   const formId = useId();
   const [file, setFile] = useState<File>();
   const [fileError, setFileError] = useState<string>();
-  const [uploading, setUploading] = useState(false);
-  const [result, setResult] = useState<DocumentIngestionVO>();
-  const [failed, setFailed] = useState(false);
+  const [phase, setPhase] = useState<'idle' | 'sending' | 'checking'>('idle');
+  const [failure, setFailure] = useState<UploadFailure>();
+  const [acceptedId, setAcceptedId] = useState<string>();
   const gate = useRef(createDocumentRequestGate());
   const liveScope = useLatest(identityScope);
   useEffect(() => {
@@ -154,6 +170,38 @@ export function UploadSheet({
     },
   });
 
+  const busy = phase !== 'idle';
+  // 任务被放弃后不在 tasks 里了，自然回到表单。
+  const accepted = tasks.find((task) => task.id === acceptedId);
+  const accept = (task: RagIngestionTaskVO) => {
+    setAcceptedId(task.id);
+    onAccepted(task);
+  };
+
+  /** 没收到上传的回应：查服务端有没有收下这份文件。 */
+  const check = async (attempt: UploadAttempt, error: unknown) => {
+    const request = gate.current.begin(identityScope);
+    setFailure(undefined);
+    setPhase('checking');
+    const found = await findUploadedTask(attempt, (params) =>
+      listRagIngestions(params, request.signal),
+    ).catch(() => 'unknown' as const);
+    if (!request.isCurrent(liveScope.current)) return;
+    setPhase('idle');
+    if (found === 'unknown') {
+      setFailure({ kind: 'unknown', attempt, error });
+    } else if (found === 'missing') {
+      const reason = uploadRejection(error, true);
+      setFailure(
+        reason === undefined
+          ? { kind: 'notReceived' }
+          : { kind: 'rejected', message: reason },
+      );
+    } else {
+      accept(found);
+    }
+  };
+
   const upload = async (values: UploadValues) => {
     if (!file) {
       setFileError(t('upload.fileRequired'));
@@ -165,43 +213,52 @@ export function UploadSheet({
       return;
     }
     const request = gate.current.begin(identityScope);
+    const attempt: UploadAttempt = {
+      file,
+      knowledgeBase: values.knowledgeBase,
+      startedAt: Date.now(),
+    };
     const body = new FormData();
     body.append('file', file);
     body.append('knowledgeBase', values.knowledgeBase);
     if (values.documentCode) body.append('documentCode', values.documentCode);
     if (values.title) body.append('title', values.title);
-    setUploading(true);
-    setFailed(false);
+    setFailure(undefined);
+    setPhase('sending');
     try {
       const response = await uploadRagDocument(body, request.signal);
       if (!request.isCurrent(liveScope.current)) return;
-      if (!response?.document?.documentId || !response.validation?.valid)
-        throw new Error('Upload result is not validated');
-      setResult(response);
-      onUploaded();
-    } catch {
-      if (request.isCurrent(liveScope.current)) setFailed(true);
-    } finally {
-      if (request.isCurrent(liveScope.current)) setUploading(false);
+      const task = readRagIngestion(response);
+      if (!task) throw new Error('Invalid ingestion task');
+      setPhase('idle');
+      accept(task);
+    } catch (error) {
+      if (!request.isCurrent(liveScope.current)) return;
+      const reason = uploadRejection(error);
+      if (reason === undefined) {
+        await check(attempt, error);
+        return;
+      }
+      setPhase('idle');
+      setFailure({ kind: 'rejected', message: reason });
     }
   };
 
-  const notice = result ? uploadGraphNotice(result) : undefined;
   return (
     <Sheet
       open
       onOpenChange={(open) => {
-        if (!open && !uploading) onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <SheetContent
         className="rag:overflow-y-auto rag:sm:max-w-xl"
-        showCloseButton={!uploading}
+        showCloseButton={!busy}
         onEscapeKeyDown={(event) => {
-          if (uploading) event.preventDefault();
+          if (busy) event.preventDefault();
         }}
         onInteractOutside={(event) => {
-          if (uploading) event.preventDefault();
+          if (busy) event.preventDefault();
         }}
       >
         <SheetHeader>
@@ -209,42 +266,22 @@ export function UploadSheet({
           <SheetDescription>{t('upload.description')}</SheetDescription>
         </SheetHeader>
         <div className="rag:flex rag:flex-col rag:gap-4 rag:px-4">
-          {result ? (
+          {accepted ? (
             <>
-              <Notice
-                tone="success"
-                title={
-                  result.idempotent ? t('upload.reused') : t('upload.succeeded')
-                }
+              <IngestionProgress
+                task={accepted}
+                onRetry={onRetry}
+                onDismiss={onDismiss}
               />
-              <DescriptionList
-                items={[
-                  {
-                    label: t('upload.document'),
-                    value: (
-                      <span className="rag:break-all">
-                        {result.document.title}
-                      </span>
-                    ),
-                  },
-                  {
-                    label: t('upload.knowledgeBase'),
-                    value: result.document.knowledgeBase,
-                  },
-                  {
-                    label: t('upload.version'),
-                    value: t('upload.versionValue', {
-                      version: result.document.documentVersion,
-                    }),
-                  },
-                  {
-                    label: t('upload.validChunks'),
-                    value: result.validation.validPointCount,
-                  },
-                ]}
-              />
-              {notice ? (
-                <Notice tone={notice.type} title={t(`upload.${notice.key}`)} />
+              {stale ? (
+                <p className="rag:text-sm rag:text-muted-foreground">
+                  {t('ingestion.stale')}
+                </p>
+              ) : null}
+              {isIngestionActive(accepted) ? (
+                <p className="rag:text-sm rag:text-muted-foreground">
+                  {t('upload.accepted')}
+                </p>
               ) : null}
             </>
           ) : (
@@ -262,7 +299,7 @@ export function UploadSheet({
                   label={t('upload.dropzone')}
                   accept={RAG_UPLOAD_ACCEPT}
                   hint={t('upload.formats')}
-                  disabled={uploading}
+                  disabled={busy}
                   validate={(candidate) => {
                     const invalid = validateRagUpload(candidate);
                     return invalid ? t(`upload.errors.${invalid}`) : undefined;
@@ -270,6 +307,7 @@ export function UploadSheet({
                   onFiles={(files) => {
                     setFile(files[0]);
                     setFileError(undefined);
+                    setFailure(undefined);
                   }}
                 />
                 {file ? (
@@ -286,7 +324,7 @@ export function UploadSheet({
                 name="knowledgeBase"
                 label={t('upload.knowledgeBase')}
                 maxLength={64}
-                disabled={uploading}
+                disabled={busy}
               />
               <TextInput
                 control={form.control}
@@ -294,7 +332,7 @@ export function UploadSheet({
                 label={t('upload.titleField')}
                 placeholder={t('upload.titlePlaceholder')}
                 maxLength={120}
-                disabled={uploading}
+                disabled={busy}
               />
               <TextInput
                 control={form.control}
@@ -303,7 +341,7 @@ export function UploadSheet({
                 placeholder={t('upload.documentCodePlaceholder')}
                 description={t('upload.documentCodeHint')}
                 maxLength={64}
-                disabled={uploading}
+                disabled={busy}
               />
               <Collapsible>
                 <CollapsibleTrigger asChild>
@@ -324,27 +362,58 @@ export function UploadSheet({
                   {t('upload.help')}
                 </CollapsibleContent>
               </Collapsible>
-              {uploading ? (
-                <Notice tone="info" title={t('upload.uploading')} />
+              {busy ? (
+                <Notice
+                  tone="info"
+                  title={t(
+                    phase === 'sending'
+                      ? 'upload.uploading'
+                      : 'upload.checking',
+                  )}
+                />
               ) : null}
-              {failed ? (
+              {failure?.kind === 'rejected' ? (
                 <Notice
                   tone="error"
-                  title={t('upload.unconfirmed')}
-                  description={t('upload.unconfirmedDescription')}
+                  title={t('upload.rejected')}
+                  description={failure.message}
+                />
+              ) : null}
+              {failure?.kind === 'notReceived' ? (
+                <Notice
+                  tone="error"
+                  title={t('upload.notReceived')}
+                  description={t('upload.notReceivedDescription')}
+                />
+              ) : null}
+              {failure?.kind === 'unknown' ? (
+                <Notice
+                  tone="warning"
+                  title={t('upload.unknown')}
+                  description={t('upload.unknownDescription')}
+                  action={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void check(failure.attempt, failure.error)}
+                    >
+                      {t('upload.checkAgain')}
+                    </Button>
+                  }
                 />
               ) : null}
             </form>
           )}
         </div>
         <SheetFooter className="rag:flex-row rag:justify-end">
-          <Button variant="outline" onClick={onClose} disabled={uploading}>
-            {result ? t('upload.done') : tc('actions.close')}
+          <Button variant="outline" onClick={onClose} disabled={busy}>
+            {tc('actions.close')}
           </Button>
-          {result ? (
+          {accepted ? (
             <Button
               onClick={() => {
-                setResult(undefined);
+                setAcceptedId(undefined);
                 setFile(undefined);
                 form.setValue('title', '');
                 form.setValue('documentCode', '');
@@ -356,8 +425,8 @@ export function UploadSheet({
             <Button
               type="submit"
               form={formId}
-              disabled={uploading}
-              aria-busy={uploading}
+              disabled={busy}
+              aria-busy={busy}
             >
               <Upload aria-hidden="true" />
               {t('upload.submit')}

@@ -43,12 +43,69 @@ export type DocumentVO = {
   ingestedAt: string;
 };
 
-export type DocumentIngestionVO = {
-  document: DocumentVO;
-  idempotent: boolean;
-  validation: DocumentValidationVO;
-  graphBuild?: KnowledgeGraphSyncVO;
-  graphStatus?: GraphBuildStatus | (string & {});
+export type RagIngestionStatus =
+  'QUEUED' | 'RUNNING' | 'WAITING' | 'SUCCEEDED' | 'FAILED';
+
+/** 处理的四步：解析、写入向量、校验并启用、生成图谱；成功后停在最后一步。 */
+export type RagIngestionStage = 'PARSE' | 'EMBED' | 'ACTIVATE' | 'GRAPH';
+
+export type RagIngestionWaitReason =
+  'RATE_LIMITED' | 'UPSTREAM_UNAVAILABLE' | 'GRAPH_RETRY';
+
+/** 图谱里没能抽出合格关系、被跳过的切片。 */
+export type GraphSkippedSource = {
+  sourceName: string | null;
+  sourceLocator: string | null;
+  reason: string;
+};
+
+export type RagIngestionGraph = {
+  status: GraphBuildStatus;
+  /** 要抽取的切片数。 */
+  sourceCount: number;
+  /** 已处理完的，含跳过的。 */
+  processedSourceCount: number;
+  nodeCount: number;
+  edgeCount: number;
+  skippedSourceCount: number;
+  /** 最多 20 条，总数看 skippedSourceCount。 */
+  skippedSources: GraphSkippedSource[];
+};
+
+/** 一份上传文件的后台处理任务；时刻都是 ISO-8601。 */
+export type RagIngestionTaskVO = {
+  id: string;
+  knowledgeBase: string;
+  sourceName: string;
+  fileSize: number;
+  /** 64 位小写十六进制。 */
+  fileSha256: string;
+  title: string | null;
+  documentCode: string | null;
+  /** 解析后才有，版本同。 */
+  documentId: string | null;
+  documentVersion: number | null;
+  status: RagIngestionStatus;
+  stage: RagIngestionStage;
+  /** 文档已启用，现在就能检索。 */
+  searchable: boolean;
+  /** 同一份文件早就启用了，没有重新写入。 */
+  reused: boolean;
+  /** 已写入的切片数；总数在解析完之前是 0。 */
+  processedCount: number;
+  totalCount: number;
+  /** 只在 WAITING 时有；nextRunAt 是下一次尝试的时刻。 */
+  waitReason: RagIngestionWaitReason | null;
+  nextRunAt: string | null;
+  /** 只在 FAILED 时有；failureMessage 可以直接给用户看。 */
+  failureCode: string | null;
+  failureMessage: string | null;
+  /** FAILED 且还能重试。 */
+  retryable: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** 图谱阶段开始之前是 null。 */
+  graph: RagIngestionGraph | null;
 };
 
 export type DocumentChunkVO = {
@@ -179,6 +236,11 @@ export type GraphBuild = {
   errorCode?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** 以下四项旧引擎没有：要抽取的切片数、已处理完的（含跳过的）、跳过的总数与其中最多 20 条。 */
+  sourceCount?: number;
+  processedSourceCount?: number;
+  skippedSourceCount?: number;
+  skippedSources?: GraphSkippedSource[];
 };
 
 export type KnowledgeGraphVO = {

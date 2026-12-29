@@ -9,7 +9,7 @@ import { GraphCanvas } from '../../src/pages/Graph/GraphCanvas.tsx';
 import { GraphDetails } from '../../src/pages/Graph/GraphDetails.tsx';
 import { GraphSources } from '../../src/pages/Graph/GraphSources.tsx';
 import GraphPage from '../../src/pages/Graph/index.tsx';
-import type { KnowledgeGraphVO } from '../../src/services/types.ts';
+import type { GraphBuild, KnowledgeGraphVO } from '../../src/services/types.ts';
 import { graphViewer, ok, renderPage } from './support.tsx';
 
 const worker = setupMswWorker();
@@ -238,6 +238,64 @@ test('a failed build and an uncertain submission stay explicit in the status vie
   expect(screen.getByRole('button', { name: '查回提交结果' })).toBeVisible();
   expect(screen.queryByText('构建成功')).toBeNull();
   expect(screen.queryByRole('button', { name: '重新构建图谱' })).toBeNull();
+});
+
+const showBuild = (build: Partial<GraphBuild>) =>
+  render(
+    <GraphBuildStatus
+      build={{
+        buildId: 'b',
+        knowledgeBase: 'kb',
+        status: 'RUNNING',
+        documentCount: 1,
+        processedDocumentCount: 0,
+        nodeCount: 0,
+        edgeCount: 0,
+        ...build,
+      }}
+      error={false}
+      pendingSubmission={false}
+      watching={false}
+      canReadBuild
+      onLookup={() => {}}
+      onReadBuild={() => {}}
+    />,
+  );
+
+test('a running build shows how many items are done', () => {
+  showBuild({ sourceCount: 866, processedSourceCount: 12 });
+  expect(screen.getByText('已处理 12/866 条')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a finished build that left items out says how many are missing and where', () => {
+  showBuild({
+    status: 'SUCCEEDED',
+    processedDocumentCount: 1,
+    sourceCount: 866,
+    processedSourceCount: 866,
+    skippedSourceCount: 3,
+    skippedSources: [
+      {
+        sourceName: '人员表.xlsx',
+        sourceLocator: '第12行 / 片段1',
+        reason: 'ENTITY_NOT_IN_SOURCE',
+      },
+    ],
+  });
+  expect(screen.getByRole('alert', { name: '图谱缺 3 条' })).toHaveTextContent(
+    '缺的是：人员表.xlsx · 第12行 / 片段1，还有 2 条',
+  );
+  expect(screen.queryByText('已处理 866/866 条')).toBeNull();
+});
+
+test('a build from an engine that does not count items shows neither a count nor a gap', () => {
+  for (const status of ['RUNNING', 'SUCCEEDED'] as const) {
+    const { container, unmount } = showBuild({ status });
+    expect(container.textContent).not.toMatch(/条|undefined|NaN/);
+    expect(screen.queryByRole('alert')).toBeNull();
+    unmount();
+  }
 });
 
 test('the canvas exposes named read-only controls without any build control or request', () => {

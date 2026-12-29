@@ -3,19 +3,19 @@ import type { AxiosRequestConfig } from 'axios';
 import { client } from '../http.ts';
 import type {
   DocumentChunkPageVO,
-  DocumentIngestionVO,
   DocumentValidationVO,
   DocumentVO,
   GraphBuild,
   KnowledgeGraphQuery,
   KnowledgeGraphSyncVO,
   KnowledgeGraphVO,
+  RagIngestionTaskVO,
   RetrievalRequest,
   RetrievalVO,
 } from './types.ts';
 
-// 知识库服务经网关同路径（1.2.4 的 RAG_SERVICE_PREFIX 为空）；超时照 1.2.4：上传 10 分钟，
-// 校验与检索 2 分钟，图谱同步 5 分钟，其余用客户端默认的 10 秒。
+// 知识库服务经网关同路径（1.2.4 的 RAG_SERVICE_PREFIX 为空）；上传只等文件送到，5 分钟；
+// 校验与检索 2 分钟、图谱同步 5 分钟照 1.2.4，其余用客户端默认的 10 秒。
 const MINUTE = 60_000;
 const segment = (value: string) => encodeURIComponent(value);
 
@@ -23,13 +23,56 @@ async function rag<T>(config: AxiosRequestConfig & { url: string }) {
   return unwrap((await client.request<ApiResponse<T>>(config)).data);
 }
 
+/** 提交文件：服务端存成后台任务就返回（202），处理进度另查；失败原因由上传侧栏显示，不另弹提示。 */
 export const uploadRagDocument = (data: FormData, signal?: AbortSignal) =>
-  rag<DocumentIngestionVO>({
+  rag<RagIngestionTaskVO>({
     method: 'POST',
     url: '/api/rag/documents',
     data,
-    timeout: 10 * MINUTE,
+    timeout: 5 * MINUTE,
     signal,
+    skipErrorNotify: true,
+  });
+
+/**
+ * 后台处理任务，新的在前。不带 fileSha256 时只有处理中和失败的；带了是这份文件最近的一条（含已完成的）。
+ * 页面反复查，失败时保留上一次结果，不逐次弹提示；按编号查同。
+ */
+export const listRagIngestions = (
+  params: { knowledgeBase?: string; fileSha256?: string } = {},
+  signal?: AbortSignal,
+) =>
+  rag<RagIngestionTaskVO[]>({
+    method: 'GET',
+    url: '/api/rag/documents/ingestions',
+    params: {
+      knowledgeBase: params.knowledgeBase || undefined,
+      fileSha256: params.fileSha256 || undefined,
+    },
+    signal,
+    skipErrorNotify: true,
+  });
+
+export const getRagIngestion = (id: string, signal?: AbortSignal) =>
+  rag<RagIngestionTaskVO>({
+    method: 'GET',
+    url: `/api/rag/documents/ingestions/${segment(id)}`,
+    signal,
+    skipErrorNotify: true,
+  });
+
+/** 重试失败的任务，返回更新后的任务。 */
+export const retryRagIngestion = (id: string) =>
+  rag<RagIngestionTaskVO>({
+    method: 'POST',
+    url: `/api/rag/documents/ingestions/${segment(id)}/retries`,
+  });
+
+/** 放弃任务。 */
+export const dismissRagIngestion = (id: string) =>
+  rag<boolean>({
+    method: 'DELETE',
+    url: `/api/rag/documents/ingestions/${segment(id)}`,
   });
 
 export const listRagDocuments = (

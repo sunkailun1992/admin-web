@@ -6,6 +6,7 @@ import { expect, test } from 'vitest';
 import DocumentPage from '../../src/pages/Document/index.tsx';
 import { RetrievalSourceContent } from '../../src/pages/Document/RetrievalSourceSheet.tsx';
 import type { DocumentVO } from '../../src/services/types.ts';
+import { ingestionTask } from '../fixtures/ingestion.ts';
 import evaluationFixture from '../fixtures/rag-evaluation-v1.json';
 import { ok, renderPage } from './support.tsx';
 
@@ -45,6 +46,8 @@ function serveDocuments(
       reads.push(Object.fromEntries(new URL(request.url).searchParams));
       return HttpResponse.json(ok(rows));
     }),
+    // 没有正在处理的文件；处理进度的用例在 ingestions.test.tsx。
+    http.get('/api/rag/documents/ingestions', () => HttpResponse.json(ok([]))),
   );
   return reads;
 }
@@ -71,7 +74,12 @@ test('the document list shows real statuses and filters on title, file name and 
 test('upload rejects a disguised file before any request, then sends a valid one as multipart', async () => {
   const reads = serveDocuments();
   const posts: Array<Record<string, string>> = [];
+  let taskReads = 0;
   worker.use(
+    http.get('/api/rag/documents/ingestions', () => {
+      taskReads += 1;
+      return HttpResponse.json(ok([]));
+    }),
     http.post('/api/rag/documents', async ({ request }) => {
       const form = await request.formData();
       posts.push(
@@ -83,19 +91,18 @@ test('upload rejects a disguised file before any request, then sends a valid one
         ),
       );
       return HttpResponse.json(
-        ok({
-          document: document({ documentId: 'doc-3', title: '新手册' }),
-          idempotent: false,
-          validation: {
-            valid: true,
-            expectedChunkCount: 3,
-            storedPointCount: 3,
-            validPointCount: 3,
-            invalidContentHashCount: 0,
-            invalidDimensionCount: 0,
-          },
-          graphStatus: 'QUEUED',
-        }),
+        ok(
+          ingestionTask({
+            sourceName: 'manual.pdf',
+            title: '新手册',
+            status: 'SUCCEEDED',
+            stage: 'GRAPH',
+            searchable: true,
+            processedCount: 3,
+            totalCount: 3,
+          }),
+        ),
+        { status: 202 },
       );
     }),
   );
@@ -113,7 +120,7 @@ test('upload rejects a disguised file before any request, then sends a valid one
       '仅支持 XLSX、DOCX、PDF、PNG 和 JPG/JPEG 文件',
     ),
   ).toBeVisible();
-  await user.click(within(sheet).getByRole('button', { name: '上传并校验' }));
+  await user.click(within(sheet).getByRole('button', { name: '上传' }));
   expect(await within(sheet).findByText('请选择文档')).toBeVisible();
   expect(posts).toHaveLength(0);
   await user.upload(
@@ -124,18 +131,18 @@ test('upload rejects a disguised file before any request, then sends a valid one
     within(sheet).getByRole('textbox', { name: '文档标题' }),
     '新手册',
   );
-  await user.click(within(sheet).getByRole('button', { name: '上传并校验' }));
-  expect(await within(sheet).findByText('文档上传并校验完成')).toBeVisible();
+  await user.click(within(sheet).getByRole('button', { name: '上传' }));
   expect(
-    within(sheet).getByText(
-      '文档向量已写入；图谱正在排队或构建中，可到知识图谱页面查看进度。',
-    ),
+    await within(sheet).findByText('处理完成，现在就能检索'),
   ).toBeVisible();
   expect(posts).toStrictEqual([
     { file: 'manual.pdf', knowledgeBase: 'general-knowledge', title: '新手册' },
   ]);
-  // 上传成功后文档列表重新读一次；读完再结束用例，不留还在路上的请求。
-  await waitFor(() => expect(reads).toStrictEqual([{}, {}]));
+  // 能检索了，文档列表与处理任务各重新读一次；读完再结束用例，不留还在路上的请求。
+  await waitFor(() => {
+    expect(reads).toStrictEqual([{}, {}]);
+    expect(taskReads).toBe(2);
+  });
 });
 
 test('retrieval shows real hits, opens the source with escaped content and then the document chunks', async () => {

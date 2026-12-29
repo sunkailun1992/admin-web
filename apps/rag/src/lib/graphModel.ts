@@ -3,14 +3,16 @@ import type {
   GraphBuild,
   GraphBuildStatus,
   GraphNodeType,
+  GraphSkippedSource,
   GraphViewMode,
   KnowledgeGraphNodeVO,
   KnowledgeGraphQuery,
 } from '../services/types.ts';
+import { count, own, text } from './fields.ts';
 import { readSourceDetails } from './sourceDetails.ts';
 
 // 知识图谱的纯逻辑（照 1.2.4 的 graphModel.ts）：节点类型与样式、来源白名单、构建任务的读取与轮询、
-// 上传后图谱状态的提示。显示文字经 rag 命名空间（graph.nodeTypes、graph.build.statuses、upload.graph*）。
+// 跳过明细的拼接。显示文字经 rag 命名空间（graph.nodeTypes、graph.build.*）。
 
 /** 节点类型的画布样式（颜色、直径）；名称经 rag:graph.nodeTypes.<类型>。 */
 export const graphNodeMeta: Record<
@@ -72,26 +74,6 @@ export const graphBuildMeta: Record<
   FAILED: { tone: 'destructive' },
   CANCELLED: { tone: 'default' },
 };
-
-function own(value: unknown, key: string): unknown {
-  return value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.prototype.hasOwnProperty.call(value, key)
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
-}
-
-function text(value: unknown, key: string, max = 512) {
-  const field = own(value, key);
-  return typeof field === 'string' && field.trim()
-    ? field.slice(0, max)
-    : undefined;
-}
-
-function count(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
 
 export type GraphSourceView = {
   documentId?: string;
@@ -160,6 +142,45 @@ export function isBuildPending(status?: GraphBuildStatus) {
   return status === 'QUEUED' || status === 'RUNNING';
 }
 
+/** 被跳过的来源；名称和位置都没有的说不出是哪一条，不列。 */
+export function readSkippedSources(value: unknown): GraphSkippedSource[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    const sourceName = text(item, 'sourceName') ?? null;
+    const sourceLocator = text(item, 'sourceLocator') ?? null;
+    return sourceName || sourceLocator
+      ? [{ sourceName, sourceLocator, reason: text(item, 'reason', 80) ?? '' }]
+      : [];
+  });
+}
+
+/**
+ * 写明图谱缺的是哪几条：按位置列，同样的只写一次，没列出来的只报数；一处位置都没有时不写。
+ * withName 时带上来源名称（图谱页的一次构建跨多份文档）。
+ */
+export function skippedText(
+  total: number,
+  sources: readonly GraphSkippedSource[],
+  t: TFunction<'rag'>,
+  withName = false,
+): string | undefined {
+  const places = new Set(
+    sources
+      .map(({ sourceName, sourceLocator }) =>
+        withName
+          ? [sourceName, sourceLocator].filter(Boolean).join(' · ')
+          : sourceLocator || sourceName,
+      )
+      .filter(Boolean),
+  );
+  if (places.size === 0) return undefined;
+  const list = [...places].join(t('graph.build.missingSeparator'));
+  const more = total - places.size;
+  return more > 0
+    ? t('graph.build.missingPlacesAndMore', { places: list, more })
+    : t('graph.build.missingPlaces', { places: list });
+}
+
 export function readGraphBuild(
   value: unknown,
   knowledgeBase: string,
@@ -185,6 +206,9 @@ export function readGraphBuild(
   )
     return undefined;
   const errorCode = text(value, 'errorCode', 80);
+  const sourceCount = own(value, 'sourceCount');
+  const processedSourceCount = own(value, 'processedSourceCount');
+  const skippedSourceCount = own(value, 'skippedSourceCount');
   return {
     buildId: id,
     knowledgeBase,
@@ -197,6 +221,18 @@ export function readGraphBuild(
       errorCode && /^[A-Z0-9_:-]+$/.test(errorCode) ? errorCode : undefined,
     createdAt: text(value, 'createdAt', 64),
     updatedAt: text(value, 'updatedAt', 64),
+    // 旧引擎没有切片进度与跳过明细；没有或不合法时不带，不影响其余状态。
+    ...(count(sourceCount) &&
+    count(processedSourceCount) &&
+    processedSourceCount <= sourceCount
+      ? { sourceCount, processedSourceCount }
+      : {}),
+    ...(count(skippedSourceCount)
+      ? {
+          skippedSourceCount,
+          skippedSources: readSkippedSources(own(value, 'skippedSources')),
+        }
+      : {}),
   };
 }
 
@@ -244,7 +280,8 @@ export function createGraphRequestGate() {
   };
 }
 
-function waitForPoll(milliseconds: number, signal: AbortSignal) {
+/** 两次查询之间的等待；取消时立即以 AbortError 结束。文档处理任务的轮询也用它。 */
+export function waitForPoll(milliseconds: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) {
       reject(new DOMException('Aborted', 'AbortError'));
@@ -293,19 +330,4 @@ export async function pollGraphBuild(options: {
     if (!isBuildPending(build.status)) return build;
     await waitForPoll(intervalMs, signal);
   }
-}
-
-/** 上传后的图谱状态：向量写入成功与图谱构建分开提示（文案键 upload.graphFailed、upload.graphPending）。 */
-export function uploadGraphNotice(
-  value: unknown,
-):
-  | { type: 'info' | 'warning'; key: 'graphFailed' | 'graphPending' }
-  | undefined {
-  const status =
-    own(value, 'graphStatus') || own(own(value, 'graphBuild'), 'status');
-  if (status === 'FAILED' || status === 'CANCELLED')
-    return { type: 'warning', key: 'graphFailed' };
-  if (status === 'QUEUED' || status === 'RUNNING')
-    return { type: 'info', key: 'graphPending' };
-  return undefined;
 }

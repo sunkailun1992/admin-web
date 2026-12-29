@@ -46,22 +46,17 @@ import {
   type ChunkDocument,
 } from './DocumentChunksSheet.tsx';
 import { EvaluationReportDialog } from './EvaluationReportDialog.tsx';
+import { IngestionPanel } from './IngestionPanel.tsx';
 import { RetrievalSheet } from './RetrievalSheet.tsx';
 import { RetrievalSourceSheet } from './RetrievalSourceSheet.tsx';
 import { UploadSheet } from './UploadSheet.tsx';
+import { useLatest } from './useLatest.ts';
+import { useRagIngestions } from './useRagIngestions.ts';
 
 const PAGE_SIZE = 10;
 const ALL = '__all__';
 // 当前范围还没有列表时用同一个空数组，下面 useMemo 的依赖才不会每次渲染都变。
 const NO_DOCUMENTS: DocumentVO[] = [];
-
-function useLatest<T>(value: T) {
-  const ref = useRef(value);
-  useEffect(() => {
-    ref.current = value;
-  }, [value]);
-  return ref;
-}
 
 const helper = createDataTableColumns<DocumentVO>();
 
@@ -139,6 +134,7 @@ function RagDocumentWorkbench({ identityScope }: { identityScope: string }) {
         if (!request.isCurrent(liveScope.current)) return;
         if (!Array.isArray(response)) throw new Error('Invalid document list');
         setLoaded({ scope, documents: response });
+        setLoadFailed(false);
         const bases = response.map((document) => document.knowledgeBase);
         setKnownBases((previous) => ({
           identity: identityScope,
@@ -171,12 +167,18 @@ function RagDocumentWorkbench({ identityScope }: { identityScope: string }) {
     };
   }, [scope]);
 
-  // 用户刷新、上传或停用之后重新取：先显示加载中。
+  // 用户刷新或停用之后重新取：先显示加载中。
   const loadDocuments = () => {
     setLoading(true);
     setLoadFailed(false);
     return fetchDocuments();
   };
+  // 后台处理的任务能检索了或结束了：悄悄重新取，不打断正在看列表的人。
+  const ingestions = useRagIngestions({
+    scope,
+    knowledgeBase,
+    onDocumentsChanged: () => void fetchDocuments(),
+  });
   const openDocument = (document: ChunkDocument) =>
     setChunkDocument({ scope, document });
 
@@ -433,6 +435,13 @@ function RagDocumentWorkbench({ identityScope }: { identityScope: string }) {
       {loadFailed ? (
         <Notice tone="error" title={t('documents.loadFailed')} />
       ) : null}
+      <IngestionPanel
+        tasks={ingestions.tasks}
+        stale={ingestions.stale}
+        onRetry={ingestions.retry}
+        onDismiss={ingestions.dismiss}
+        onHide={ingestions.hide}
+      />
       <DataTable
         caption={t('documents.list')}
         columns={columns}
@@ -483,8 +492,12 @@ function RagDocumentWorkbench({ identityScope }: { identityScope: string }) {
           key={scope}
           identityScope={scope}
           knowledgeBase={knowledgeBase}
+          tasks={ingestions.tasks}
+          stale={ingestions.stale}
           onClose={() => setUploadScope(undefined)}
-          onUploaded={() => void loadDocuments()}
+          onAccepted={ingestions.track}
+          onRetry={ingestions.retry}
+          onDismiss={ingestions.dismiss}
         />
       ) : null}
       {retrievalScope === scope ? (

@@ -2,7 +2,7 @@ import i18next from 'i18next';
 import { expect, test } from 'vitest';
 import * as model from '../../src/lib/graphModel.ts';
 
-// 照搬 1.2.3 tests/unit/rag-graph-model.test.ts；节点类型名称与提示改为文案键，经 rag 命名空间核对。
+// 照搬 1.2.3 tests/unit/rag-graph-model.test.ts；节点类型名称改为文案键，经 rag 命名空间核对。
 const t = i18next.getFixedT('zh-CN', 'rag');
 
 type PollOptions = Parameters<typeof model.pollGraphBuild>[0];
@@ -27,10 +27,6 @@ const readBuild = (value: unknown, knowledgeBase: string, buildId: string) =>
     buildId,
   );
 const poll = (options: unknown) => model.pollGraphBuild(options as PollOptions);
-const notice = (value: unknown) =>
-  model.uploadGraphNotice(
-    value as Parameters<typeof model.uploadGraphNotice>[0],
-  );
 const build = (status: string, extra: Record<string, unknown> = {}) => ({
   buildId: 'build-1',
   knowledgeBase: 'fixture-kb',
@@ -356,18 +352,103 @@ test('request gate cancels the previous scope and excludes old knowledge base re
   expect(current.signal.aborted).toBe(true);
 });
 
-test('upload graph notices keep vector success separate from queued or failed graph extraction', () => {
-  expect(notice({ graphStatus: 'FAILED' })).toStrictEqual({
-    type: 'warning',
-    key: 'graphFailed',
+// 以下是引擎 2026-12-29 起多给的切片进度与跳过明细；旧引擎没有这四个字段。
+const skipped = (sourceName: string | null, sourceLocator: string | null) => ({
+  sourceName,
+  sourceLocator,
+  reason: 'ENTITY_NOT_IN_SOURCE',
+});
+
+test('build reader keeps the chunk progress and the skipped sources of a new engine', () => {
+  const rows = [
+    skipped('人员表.xlsx', '第12行 / 片段1'),
+    skipped(null, '第34行 / 片段1'),
+  ];
+  expect(
+    readBuild(
+      build('SUCCEEDED', {
+        sourceCount: 866,
+        processedSourceCount: 866,
+        skippedSourceCount: 3,
+        skippedSources: rows,
+      }),
+      'fixture-kb',
+      'build-1',
+    ),
+  ).toMatchObject({
+    status: 'SUCCEEDED',
+    sourceCount: 866,
+    processedSourceCount: 866,
+    skippedSourceCount: 3,
+    skippedSources: rows,
   });
-  expect(notice({ graphStatus: 'CANCELLED' })?.type).toBe('warning');
-  expect(notice({ graphBuild: { status: 'QUEUED' } })).toStrictEqual({
-    type: 'info',
-    key: 'graphPending',
-  });
-  expect(notice({})).toBe(undefined);
-  expect(t('upload.graphFailed')).toBe(
-    '文档向量已写入；图谱未构建成功，可到知识图谱页面查看并重试。',
+});
+
+test('a build without the new fields, or with impossible ones, still reads and simply has no chunk progress', () => {
+  for (const extra of [
+    {},
+    { sourceCount: 10, processedSourceCount: 11 },
+    { sourceCount: 10 },
+    { sourceCount: '10', processedSourceCount: 1 },
+    { sourceCount: -1, processedSourceCount: 0 },
+    { skippedSourceCount: -1, skippedSources: [skipped('甲.xlsx', '第2行')] },
+    { skippedSources: [skipped('甲.xlsx', '第2行')] },
+  ]) {
+    const result = readBuild(build('RUNNING', extra), 'fixture-kb', 'build-1');
+    expect(result).toMatchObject({
+      status: 'RUNNING',
+      documentCount: 2,
+      processedDocumentCount: 1,
+    });
+    for (const key of [
+      'sourceCount',
+      'processedSourceCount',
+      'skippedSourceCount',
+      'skippedSources',
+    ])
+      expect(Object.hasOwn(result ?? {}, key)).toBe(false);
+  }
+});
+
+test('skipped sources without a name and a place are not listed, and a missing list is empty', () => {
+  expect(
+    model.readSkippedSources([
+      { ...skipped('甲.xlsx', '第2行 / 片段1'), secret: 'hidden' },
+      skipped(null, null),
+      skipped('  ', ''),
+      { sourceName: '乙.docx' },
+      null,
+      'text',
+    ]),
+  ).toStrictEqual([
+    skipped('甲.xlsx', '第2行 / 片段1'),
+    { sourceName: '乙.docx', sourceLocator: null, reason: '' },
+  ]);
+  expect(model.readSkippedSources(undefined)).toStrictEqual([]);
+  expect(model.readSkippedSources({ sourceName: '甲.xlsx' })).toStrictEqual([]);
+});
+
+test('the skipped text names each place once and only counts the ones that are not listed', () => {
+  const rows = [
+    skipped('人员表.xlsx', '第12行 / 片段1'),
+    skipped('人员表.xlsx', '第34行 / 片段1'),
+  ];
+  expect(model.skippedText(2, rows, t)).toBe(
+    '缺的是：第12行 / 片段1、第34行 / 片段1',
   );
+  expect(model.skippedText(23, rows, t)).toBe(
+    '缺的是：第12行 / 片段1、第34行 / 片段1，还有 21 条',
+  );
+  // 同一处只写一次，剩下的算进“还有几条”。
+  expect(model.skippedText(2, [rows[0]!, rows[0]!], t)).toBe(
+    '缺的是：第12行 / 片段1，还有 1 条',
+  );
+  // 图谱页的一次构建跨多份文档，要带上是哪一份；没有位置时用名称。
+  expect(model.skippedText(2, rows, t, true)).toBe(
+    '缺的是：人员表.xlsx · 第12行 / 片段1、人员表.xlsx · 第34行 / 片段1',
+  );
+  expect(model.skippedText(1, [skipped('说明.docx', null)], t)).toBe(
+    '缺的是：说明.docx',
+  );
+  expect(model.skippedText(3, [], t)).toBe(undefined);
 });
