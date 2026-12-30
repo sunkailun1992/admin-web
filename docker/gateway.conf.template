@@ -1,0 +1,9 @@
+# 容器启动时写成 /tmp/gateway.conf。网关换了地址，十来秒就跟上，不用重启；网关还没起来，页面也照样打得开。
+# DNS 服务器取容器自己的。nginx 不看 /etc/hosts，也不会补搜索域：在 Kubernetes 里 ADMIN_WEB_GATEWAY 要写全名。
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+resolver_timeout 5s;
+
+upstream gateway {
+  zone gateway 1m;
+  server ${ADMIN_WEB_GATEWAY} resolve;
+}

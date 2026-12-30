@@ -75,7 +75,8 @@ e2e/
   live/      Playwright 真实网关一组（只经维护者本机的全链路脚本运行）
   fixtures/  接口固定数据（与界面无关）
   support/   浏览器测试的公共准备：子应用故障、接口拦截、控制台收集
-scripts/     e2e-serve.mjs、verify-independent-deploy.mjs、test-generator.mjs、check-secrets.sh
+docker/      镜像里 nginx 的配置（Dockerfile 在根目录）
+scripts/     e2e-serve.mjs、verify-independent-deploy.mjs、test-generator.mjs、assemble-site.mjs、check-image.mjs、check-secrets.sh
 turbo/generators/  turbo gen remote：新建子应用的模板
 docs/ai-coding/    AI 编码规范
 ```
@@ -159,7 +160,7 @@ pnpm install
 pnpm dev     # 同时起主应用（8000）与四个子应用（8101–8104）
 ```
 
-打开 `http://localhost:8000`。开发与预览代理（`packages/config-vite/src/proxy.ts`）把业务接口前缀 `/auth`、`/user`、`/message`、`/report`、`/api` 与网关自己的 `/oauth2`、`/login/oauth2`、`/logout` 转给 `ADMIN_WEB_GATEWAY_URL`（本地 `http://localhost:7100`），保留 `Host`（网关据此生成回调地址 `http://localhost:8000/login/oauth2/code/keycloak`）；浏览器打开页面（Accept 含 `text/html`）不转发，交给单页应用路由（`/message` 既是页面也是接口前缀）。开发前先启动 `gateway`（依赖 NAS 上的 Keycloak）与 `user`。生产部署也必须让前端与网关同源，反向代理按同样的前缀转发，并让 `/login` 落到单页应用。
+打开 `http://localhost:8000`。开发与预览代理（`packages/config-vite/src/proxy.ts`）把业务接口前缀 `/auth`、`/user`、`/message`、`/report`、`/api` 与网关自己的 `/oauth2`、`/login/oauth2`、`/logout` 转给 `ADMIN_WEB_GATEWAY_URL`（本地 `http://localhost:7100`），保留 `Host`（网关据此生成回调地址 `http://localhost:8000/login/oauth2/code/keycloak`）；浏览器打开页面（Accept 含 `text/html`）不转发，交给单页应用路由（`/message` 既是页面也是接口前缀）。开发前先启动 `gateway`（依赖 NAS 上的 Keycloak）与 `user`。生产部署也必须让前端与网关同源，反向代理按同样的前缀转发，并让 `/login` 落到单页应用；现成的镜像已经这样做好，见[部署](#部署)。
 
 | 应用    | 开发端口 | 预览端口 |
 | ------- | -------- | -------- |
@@ -195,6 +196,28 @@ pnpm turbo gen remote                                  # 新建子应用
 
 真实网关一组浏览器测试（`pnpm test:e2e:live`）只经维护者本机的全链路脚本 `run_chain_verify.py --admin-web-e2e` 运行：脚本把测试账号口令放进环境变量；后端服务要先起好；Playwright 先构建，主应用在 8000 端口（Keycloak 登记的回调地址）预览，8000 被占用时直接报错。
 
+## 部署
+
+推到 `main` 以后，CI 把全部应用装进一个 nginx 镜像，发布成 `ghcr.io/<属主>/admin-web`（amd64、arm64，带物料清单与来源证明）。标签 `sha-<提交号>` 指着的内容不会变；版本号标签指着 `main` 上最新的那一次，要固定就按摘要引用。同级仓库 `../utils` 的 `ops/compose/services` 有现成的编排。
+
+页面、子应用、接口与登录都从这一个地址进来：nginx 自己给页面与子应用，按 `packages/config-vite/src/proxy.ts` 的前缀把其余的转给网关。
+
+| 要给它的 | 说明 |
+| --- | --- |
+| 发布 8443 端口 | https。往这个端口发明文请求会跳到 https，不另开 80 |
+| `/etc/nginx/tls/cert.pem`、`key.pem` | 证书（带上中间证书）与私钥，容器里的用户 101 要读得到。每次握手现读，换证书只要换文件 |
+| `ADMIN_WEB_GATEWAY` | 网关的 `主机:端口`，缺省 `gateway:7100`。网关换了地址十来秒跟上，还没起来也不影响打开页面；在 Kubernetes 里要写服务的全名 |
+| `/tmp` | 能写的内存盘，16 MB 就够。根文件系统可以只读，能力可以全部去掉 |
+
+网关那一侧要配两件事：
+
+- 设 `SERVER_FORWARDHEADERSSTRATEGY=native`，它才按 nginx 重写过的转发头认来源地址、拼登录回调。这时别再对外发布网关自己的端口，不然谁都能自己写这些头。
+- 浏览器用的地址要登记进 Keycloak 的登录回调与网关允许的来源，别的地址打得开页面，登录不了。
+
+上传边收边转，流式回答来一段给一段，都不在中间攒着。不发 HSTS，也去掉网关发的：它按主机名生效、不分端口，会让同一个主机名下别的 http 页面打不开。
+
+改了 `docker/` 或接口前缀，用 `docker build --tag admin-web:check . && node scripts/check-image.mjs admin-web:check` 核对，CI 每次都跑。
+
 ## 物料、主题与插件
 
 - **物料**：`packages/ui` 按 shadcn/ui 官方单仓做法放组件源码，另有业务组件：页面容器、服务端分页数据表（TanStack Table）、表单弹窗与侧边面板（react-hook-form + zod）、编码输入、确认操作、空状态、树形选择、上传等。每个物料有 Storybook 故事（文档、交互测试、无障碍检查）。
@@ -209,7 +232,7 @@ pnpm turbo gen remote                                  # 新建子应用
 - TypeScript 6.0 只做类型检查，构建由 Vite 负责；`e2e/` 与 `playwright.config.ts` 由根任务 `typecheck:repo` 检查（Playwright 运行器本身不做类型检查）。
 - ESLint 10 扁平配置（`@admin-web/config-eslint`）：官方 recommended 预设，加子应用之间的引用边界（不能伸进别的子应用或共享包的源码）与“界面文案不写死中日韩文字”两条规则。格式用 Prettier 3。
 - 提交钩子：husky 加 lint-staged，对暂存文件跑 `eslint --fix` 与 `prettier --write`。
-- CI（`.github/workflows/ci.yml`，Node 26，action 固定到完整提交 SHA）：安装、格式、lint、类型、单元测试、构建、固定数据一组浏览器测试（失败时上传 `e2e-out/`）、生成器检查、独立部署验证、密钥扫描；`main` 与 `codex/**` 分支推送都会跑。
+- CI（`.github/workflows/ci.yml`，Node 26，action 固定到完整提交 SHA）：安装、格式、lint、类型、单元测试、构建、固定数据一组浏览器测试（失败时上传 `e2e-out/`）、生成器检查、独立部署验证、密钥扫描；另一个任务构建镜像、逐条核对，再对着它把同一组浏览器测试跑一遍。`main` 与 `codex/**` 分支推送都会跑，推到 `main` 时都过了才发布镜像。
 
 ## 会话与安全
 
@@ -253,6 +276,7 @@ pnpm turbo gen remote                                  # 新建子应用
 
 ## 版本记录
 
+- `1.3.0`：加了部署用的镜像（见[部署](#部署)），装一台新服务器时不用再另外配前端的静态服务器与反向代理。页面与接口不变。
 - `1.2.9`：知识文档的上传改成后台处理，随 rag 1.8.1。文件传完就返回，列表上方显示每个文件处理到哪一步、在等什么、几点继续；失败的能重试或放弃，刷新页面后还在；图谱跳过了哪几条也写明。要和 rag 1.8.1 一起上线：上传接口的返回结构变了，新旧混用时上传会报错。`@admin-web/api` 的请求加了可选参数 `skipErrorNotify`（出错不弹提示），所以先上线主应用，再上线 rag 子应用。
 - `1.2.8`：三套构建环境（dev、test、prod）并成一套，随后端合并成一个环境。各应用只剩一份 `.env`，构建只剩 `pnpm build`，`build:dev`、`build:test` 去掉，`test:e2e:test` 改名 `test:e2e:live`。子应用清单只剩构建用的 `apps.json` 与开发服务器用的 `apps.dev.json`；预览与浏览器测试改为照部署后的样子从 `/remotes/<名称>/` 加载子应用，测的就是要上线的那份产物；预览端口收成一份 `apps/shell/preview-ports.json`。页面与接口不变。
 - `1.2.7`：ai 的存储类型去掉 MinIO（随 ai 2.1.5：NAS 上的 MinIO 换成了 RustFS，按“S3 兼容存储”配置；阿里云 OSS、腾讯 COS 不变）。旧版 ai 仍返回的 MinIO 能力在页面里滤掉，读到 MinIO 类型的配置按无效类型报错。另修了模型页一个用例的时序问题（选完供应商先等“确认变更”启用再点）。

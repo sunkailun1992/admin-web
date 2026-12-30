@@ -79,3 +79,127 @@ jobs:
 
       - name: Secret warning scan
         run: bash scripts/check-secrets.sh
+
+  # 部署用的镜像：构建出来，照部署时的限制真起一份核对，再对着它把固定数据一组浏览器测试跑一遍。不推送。
+  image:
+    name: Container Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build image
+        run: docker build --tag admin-web:check .
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Check image, then browser tests against it
+        run: node scripts/check-image.mjs admin-web:check pnpm test:e2e
+
+      - name: Upload browser test output
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-e2e-out
+          path: e2e-out
+          retention-days: 7
+
+  # 只在推到 main 时发布；只有这个任务有写权限。
+  publish:
+    name: Publish and Attest
+    needs: [build-security, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # 镜像名必须全小写，属主名可能带大写。
+      # 文件时间用提交时间，不用常数：nginx 的 ETag 由修改时间与大小拼成，两版 index.html 一样大，时间再一样，
+      # 浏览器就一直用旧的那份。
+      - name: Describe image
+        id: image
+        run: |
+          {
+            echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/admin-web"
+            echo "version=$(jq --raw-output .version package.json)"
+            echo "time=$(git log -1 --format=%ct)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push both platforms
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.image.outputs.time }}
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          # 不写的话会沿用基础镜像的标签，版本显示成 nginx 的。
+          labels: |
+            org.opencontainers.image.title=admin-web
+            org.opencontainers.image.version=${{ steps.image.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          sbom: true
+          provenance: mode=max
+          outputs: type=image,push=true,rewrite-timestamp=true
+
+      - name: Attest provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          # 存储记录只有组织名下的仓库能建，还要多一项权限，这里不用。
+          create-storage-record: false
+
+      # 照部署方的办法读一遍，都对了才把版本号标签指过来：照版本号拉到的一定推完整、核对过。
+      # 它指着主干最新的那一次；主干已经往前走了（先推的后跑完、重跑旧的提交），就不把它挪回旧镜像。
+      - name: Read back, then tag the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.image.outputs.name }}
+          VERSION: ${{ steps.image.outputs.version }}
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect --raw "$IMAGE" > index.json
+          jq --exit-status '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]' index.json
+          jq --exit-status '[.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length == 2' index.json
+          gh attestation verify "oci://$IMAGE" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml"
+          printf '### admin-web %s\n\n`%s`\n' "$VERSION" "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(git ls-remote origin refs/heads/main | cut -f 1)" = "$GITHUB_SHA" ]; then
+            docker buildx imagetools create --tag "$NAME:$VERSION" "$IMAGE"
+          fi

@@ -1,0 +1,23 @@
+# 只带构建镜像要用的，别的一律不进构建上下文；新加的文件不会不小心带进去。
+*
+!apps
+!docker
+!packages
+!patches
+!scripts
+!.npmrc
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!turbo.json
+
+# 本机的依赖、产物与本机配置。
+**/node_modules
+**/dist
+**/.turbo
+**/.vitest
+**/coverage
+**/storybook-static
+**/*.local
+**/*.log
+**/.DS_Store

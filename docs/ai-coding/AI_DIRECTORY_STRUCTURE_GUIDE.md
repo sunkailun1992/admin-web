@@ -22,6 +22,8 @@
 ├── pnpm-lock.yaml
 ├── turbo.json
 ├── playwright.config.ts
+├── Dockerfile              # 部署用的镜像
+├── docker/                 # 镜像里 nginx 的配置
 ├── apps/                   # shell、system、message、ai、rag
 ├── packages/               # ui、theme、theme-emerald、api、auth、i18n、config-*、test-utils
 ├── e2e/                    # mock、live、fixtures、support
