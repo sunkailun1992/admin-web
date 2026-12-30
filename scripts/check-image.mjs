@@ -339,8 +339,10 @@ check('API requests go to the gateway, opening a page does not', async () => {
   ])
     for (const path of [prefix, `${prefix}/x?y=1`])
       assert.equal((await json(path, { headers: PAGE })).url, path);
+  // 只是开头一样的不归网关，不管是不是浏览器打开的。
   for (const path of ['/apidocs', '/messages', '/login', '/logout-done'])
-    assert.ok(isPage(await send(path, { headers: PAGE })), path);
+    for (const headers of [PAGE, {}])
+      assert.ok(isPage(await send(path, { headers })), path);
 });
 
 check('forwarding headers from the client are not believed', async () => {
