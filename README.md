@@ -198,7 +198,7 @@ pnpm turbo gen remote                                  # 新建子应用
 
 ## 部署
 
-推到 `main` 以后，CI 把全部应用装进一个 nginx 镜像，发布成 `ghcr.io/<属主>/admin-web`（amd64、arm64，带物料清单与来源证明）。标签 `sha-<提交号>` 指着的内容不会变；版本号标签指着 `main` 上最新的那一次，要固定就按摘要引用。同级仓库 `../utils` 的 `ops/compose/services` 有现成的编排。
+推到 `main` 以后，CI 把全部应用装进一个 nginx 镜像，发布成 `ghcr.io/<属主>/admin-web`（amd64、arm64，带物料清单与来源证明）。每次提交都有一份 `sha-<提交号>`；版本号标签在这个版本第一次发布时打上，以后不再挪。同级仓库 `../utils` 的 `ops/compose/services` 有现成的编排。
 
 页面、子应用、接口与登录都从这一个地址进来：nginx 自己给页面与子应用，按 `packages/config-vite/src/proxy.ts` 的前缀把其余的转给网关。
 
@@ -212,7 +212,7 @@ pnpm turbo gen remote                                  # 新建子应用
 网关那一侧要配两件事：
 
 - 设 `SERVER_FORWARDHEADERSSTRATEGY=native`，它才按 nginx 重写过的转发头认来源地址、拼登录回调。这时别再对外发布网关自己的端口，不然谁都能自己写这些头。
-- 浏览器用的地址要登记进 Keycloak 的登录回调与网关允许的来源，别的地址打得开页面，登录不了。
+- 浏览器用的地址要登记进网关允许的来源，还有 Keycloak 客户端的两处：登录回调 `https://<地址>/login/oauth2/code/keycloak`、注销后回到的 `https://<地址>/`。没登记的地址打得开页面，登录不了。
 
 上传边收边转，流式回答来一段给一段，都不在中间攒着。不发 HSTS，也去掉网关发的：它按主机名生效、不分端口，会让同一个主机名下别的 http 页面打不开。
 

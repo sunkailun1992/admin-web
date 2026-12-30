@@ -186,8 +186,8 @@ jobs:
           # 存储记录只有组织名下的仓库能建，还要多一项权限，这里不用。
           create-storage-record: false
 
-      # 照部署方的办法读一遍，都对了才把版本号标签指过来：照版本号拉到的一定推完整、核对过。
-      # 它指着主干最新的那一次；主干已经往前走了（先推的后跑完、重跑旧的提交），就不把它挪回旧镜像。
+      # 照部署方的办法读一遍，都对了才打版本号标签：照版本号拉到的一定推完整、核对过。
+      # 一个版本号只打一次，打上就不再挪；没有升版本的提交（只改了文档、测试）只有带提交号的那一份。
       - name: Read back, then tag the version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -198,8 +198,16 @@ jobs:
           docker buildx imagetools inspect --raw "$IMAGE" > index.json
           jq --exit-status '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]' index.json
           jq --exit-status '[.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length == 2' index.json
+          docker buildx imagetools inspect --format '{{json .SBOM}}' "$IMAGE" > sbom.json
+          jq --exit-status 'length == 2 and all(.[]; any(.AdditionalSPDXs[].packages[]; .name == "react"))' sbom.json
           gh attestation verify "oci://$IMAGE" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml"
-          printf '### admin-web %s\n\n`%s`\n' "$VERSION" "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$(git ls-remote origin refs/heads/main | cut -f 1)" = "$GITHUB_SHA" ]; then
+          if answer=$(docker buildx imagetools inspect --raw "$NAME:$VERSION" 2>&1); then
+            note="$VERSION 以前就发布过，它的标签没有动"
+          elif [[ $answer == *"not found"* ]]; then
             docker buildx imagetools create --tag "$NAME:$VERSION" "$IMAGE"
+            note="发布了 $VERSION"
+          else
+            echo "$answer"
+            exit 1
           fi
+          printf '### admin-web：%s\n\n`%s`\n' "$note" "$IMAGE" >> "$GITHUB_STEP_SUMMARY"

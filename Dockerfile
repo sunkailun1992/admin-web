@@ -3,6 +3,8 @@
 # 后一个阶段只拷文件、不跑命令，所以在一种架构上就能构建出两种架构的镜像。
 
 FROM --platform=$BUILDPLATFORM node:26.5.0-trixie-slim@sha256:715e55e4b84e4bb0ff48e49b398a848f08e55daed8eb6a0ea1839ae53bc57583 AS build
+# 物料清单也列这一阶段的：页面打包以后，后一个阶段里已经认不出用了哪些 npm 包。
+ARG BUILDKIT_SBOM_SCAN_STAGE=true
 ENV CI=1 HUSKY=0 TURBO_TELEMETRY_DISABLED=1
 WORKDIR /src
 # pnpm 用哪一版只写在 package.json 的 packageManager 里。

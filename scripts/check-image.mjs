@@ -30,10 +30,15 @@ if (!image) {
 const root = fileURLToPath(new URL('..', import.meta.url));
 const run = promisify(execFile);
 const docker = async (...args) => (await run('docker', args)).stdout.trim();
+/** 容器的日志：访问的在 stdout，出错的在 stderr。 */
+const logs = (container, ...options) =>
+  run('docker', ['logs', ...options, container]);
 
 // 浏览器打开页面时带的 Accept。
 const PAGE = { Accept: 'text/html,application/xhtml+xml' };
 const MIB = 1 << 20;
+/** Keycloak 登录完跳回来的地址，里面的授权码不能进日志。 */
+const CALLBACK = '/login/oauth2/code/keycloak?state=s&code=not-for-the-log';
 const id = `admin-web-check-${process.pid}`;
 const tlsDirectory = mkdtempSync(join(tmpdir(), 'admin-web-tls-'));
 const containers = [];
@@ -182,9 +187,9 @@ before(async () => {
 after(async () => {
   if (failed)
     for (const container of containers) {
-      const { stdout, stderr } = await run('docker', [
-        ...['logs', '--tail', '60', container],
-      ]).catch((error) => error);
+      const { stdout, stderr } = await logs(container, '--tail', '60').catch(
+        (error) => error,
+      );
       console.log(`---- ${container} 的日志\n${stdout}${stderr}`);
     }
   await docker('rm', '--force', '--volumes', ...containers).catch(() => {});
@@ -207,7 +212,9 @@ check('the container is healthy before there is a gateway', async () => {
     assert.notEqual(health, 'unhealthy');
     return health === 'healthy';
   });
-  assert.equal((await send('/api/ready')).status, 502);
+  // 登录回调也走一遍：出错时记的那一行不能带着授权码，后面看日志的那一条一起核对。
+  for (const path of ['/api/ready', CALLBACK])
+    assert.equal((await send(path)).status, 502, path);
 });
 
 check('the front page and every registered remote are there', async () => {
@@ -483,6 +490,63 @@ check('HTTP/2 is spoken', async () => {
   );
 });
 
+check('an HTTP/2 upload is not held to 64 KB at a time', async () => {
+  // Node 的客户端看不到对面许一个流先发多少，这里自己收发帧：说要传 32 MB，紧跟着发一个 PING。
+  // 收到回的 PING 时，许多少已经都说过了。
+  const frame = (type, flags, stream, payload) =>
+    Buffer.concat([
+      Buffer.from([0, payload.length >> 8, payload.length & 0xff]),
+      Buffer.from([type, flags, 0, 0, 0, stream]),
+      payload,
+    ]);
+  const field = (name, value) => [
+    ...[0, name.length, ...Buffer.from(name)],
+    ...[value.length, ...Buffer.from(value)],
+  ];
+  const socket = tls.connect({ ...connection(), ALPNProtocols: ['h2'] });
+  socket.setTimeout(60_000, () => socket.destroy(new Error('一分钟没有回话')));
+  await event(socket, 'secureConnect');
+  socket.write(
+    Buffer.concat([
+      Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n'),
+      frame(4, 0, 0, Buffer.alloc(0)), // SETTINGS
+      frame(
+        ...[1, 4, 1], // HEADERS，头到此为止，内容还在后面
+        Buffer.from([
+          ...field(':method', 'POST'),
+          ...field(':scheme', 'https'),
+          ...field(':authority', 'localhost'),
+          ...field(':path', '/api/check/upload?id=window'),
+          ...field('content-length', `${32 * MIB}`),
+        ]),
+      ),
+      frame(6, 0, 0, Buffer.alloc(8)), // PING
+    ]),
+  );
+  let allowed = 65_535;
+  let rest = Buffer.alloc(0);
+  let answered = false;
+  for await (const chunk of socket) {
+    rest = Buffer.concat([rest, chunk]);
+    while (rest.length >= 9 && rest.length >= 9 + rest.readUIntBE(0, 3)) {
+      const end = 9 + rest.readUIntBE(0, 3);
+      const [type, stream] = [rest[3], rest.readUInt32BE(5)];
+      const payload = rest.subarray(9, end);
+      rest = rest.subarray(end);
+      // SETTINGS 的第 4 项是每个流开头许发多少，WINDOW_UPDATE 是另外再许多少。
+      if (type === 4)
+        for (let at = 0; at < payload.length; at += 6)
+          if (payload.readUInt16BE(at) === 4)
+            allowed = payload.readUInt32BE(at + 2);
+      if (type === 8 && stream === 1) allowed += payload.readUInt32BE(0);
+      if (type === 6) answered = true;
+    }
+    if (answered) break;
+  }
+  assert.ok(answered, '没等到回的 PING，连接就断了');
+  assert.ok(allowed >= MIB / 2, `只许先发 ${allowed} 字节`);
+});
+
 check('a client that only speaks TLS 1.1 is turned away', async () => {
   const socket = tls.connect({
     ...connection(),
@@ -496,12 +560,14 @@ check('a client that only speaks TLS 1.1 is turned away', async () => {
 });
 
 check('the log has the path, not the query', async () => {
-  await send('/login/oauth2/code/keycloak?state=s&code=not-for-the-log');
+  await send(CALLBACK);
   const log = await until(async () => {
-    const text = await docker('logs', `${id}-web`);
-    return (
-      text.includes('"GET /login/oauth2/code/keycloak HTTP/1.1" 200') && text
+    const { stdout, stderr } = await logs(`${id}-web`);
+    // 网关还没起来时的那一次，和刚才这一次。
+    const both = [502, 200].every((status) =>
+      stdout.includes(`"GET /login/oauth2/code/keycloak HTTP/1.1" ${status}`),
     );
+    return both && stdout + stderr;
   });
   assert.doesNotMatch(log, /not-for-the-log|healthz/);
 });
