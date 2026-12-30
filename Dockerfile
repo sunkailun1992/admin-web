@@ -15,8 +15,7 @@ FROM nginxinc/nginx-unprivileged:1.31-trixie@sha256:09b0d3eda2aa592d2487f2845194
 # 网关在哪，写成 主机:端口。启动时由基础镜像的脚本填进模板，写到 /tmp：根文件系统可以是只读的，/tmp 要能写。
 ENV ADMIN_WEB_GATEWAY=gateway:7100 \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
-    NGINX_ENVSUBST_OUTPUT_DIR=/tmp \
-    NGINX_ENVSUBST_FILTER='^(ADMIN_WEB_GATEWAY|NGINX_LOCAL_RESOLVERS)$'
+    NGINX_ENVSUBST_OUTPUT_DIR=/tmp
 COPY docker/nginx.conf docker/proxy.conf docker/headers.conf /etc/nginx/
 COPY docker/gateway.conf.template /etc/nginx/templates/
 COPY --from=build /site /usr/share/admin-web

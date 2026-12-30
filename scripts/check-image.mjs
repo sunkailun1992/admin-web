@@ -40,9 +40,10 @@ const containers = [];
 /** 签过的证书，核对时信它们。 */
 const trusted = [];
 let port;
-let failed = false;
+// 有没过的，或者准备的那几步就没走完，最后把容器的日志打出来。
+let failed = true;
 
-/** 一条核对；有没过的，最后把容器的日志打出来。 */
+/** 一条核对。 */
 const check = (title, body, options = {}) =>
   test(title, options, async () => {
     try {
@@ -54,8 +55,8 @@ const check = (title, body, options = {}) =>
   });
 
 /** 等一个事件。内容被中间攒着时它一直不来，等满一分钟就算没过。 */
-const event = (emitter, name) =>
-  once(emitter, name, { signal: AbortSignal.timeout(60_000) });
+const event = (emitter, name, patience = 60_000) =>
+  once(emitter, name, { signal: AbortSignal.timeout(patience) });
 
 /** 反复问到成立为止，一分钟都不成立就算没过。 */
 async function until(probe) {
@@ -86,10 +87,10 @@ async function read(response) {
   };
 }
 
-async function send(path, { method = 'GET', headers = {}, on } = {}) {
+async function send(path, { method = 'GET', headers = {}, on, patience } = {}) {
   const request = https.request({ ...connection(on), path, method, headers });
   request.end();
-  const [response] = await event(request, 'response');
+  const [response] = await event(request, 'response', patience);
   return read(response);
 }
 
@@ -100,10 +101,14 @@ const isPage = ({ status, headers, text }) =>
   headers['content-type'].startsWith('text/html') &&
   text.includes('<div id="root">');
 
-/** 首页引用的第一个脚本，文件名里带内容的哈希。 */
-async function hashedFile() {
+/** 文件名里带内容哈希的脚本，两处各一个：首页引用的、子应用清单里写着的。 */
+async function hashedFiles() {
   const { text } = await send('/', { headers: PAGE });
-  return text.match(/"(\/assets\/[^"]+\.js)"/)[1];
+  const { exposes } = await json('/remotes/system/mf-manifest.json');
+  return [
+    text.match(/"(\/assets\/[^"]+\.js)"/)[1],
+    `/remotes/system/${exposes[0].assets.js.sync[0]}`,
+  ];
 }
 
 /** 签一张证书，写到容器挂着的那两个文件里，返回它的指纹。 */
@@ -144,14 +149,14 @@ async function startWeb(name, gateway) {
 }
 
 /** 起一个顶替网关的容器，用的是 Dockerfile 里构建那一步的 Node 镜像。 */
-async function startGateway(name) {
+async function startGateway(name, alias = 'gateway') {
   const [, node] = readFileSync(join(root, 'Dockerfile'), 'utf8').match(
     /^FROM .*\b(node:\S+) AS build$/m,
   );
   containers.push(`${id}-${name}`);
   await docker(
     ...['run', '--detach', '--name', `${id}-${name}`, '--hostname', name],
-    ...['--network', id, '--network-alias', 'gateway'],
+    ...['--network', id, '--network-alias', alias],
     ...[
       '--volume',
       `${join(root, 'scripts/fake-gateway.mjs')}:/gateway.mjs:ro`,
@@ -171,6 +176,7 @@ before(async () => {
   await certificate();
   await docker('network', 'create', id);
   port = await startWeb('web');
+  failed = false;
 });
 
 after(async () => {
@@ -242,10 +248,15 @@ check('page addresses open the app, missing files are not found', async () => {
 });
 
 check('only files with a hash in their name are kept for long', async () => {
-  assert.equal(
-    (await send(await hashedFile())).headers['cache-control'],
-    'public, max-age=31536000, immutable',
-  );
+  for (const path of await hashedFiles()) {
+    const { status, headers } = await send(path);
+    assert.equal(status, 200, path);
+    assert.equal(
+      headers['cache-control'],
+      'public, max-age=31536000, immutable',
+      path,
+    );
+  }
   assert.equal(
     (await send('/assets/missing.js')).headers['cache-control'],
     undefined,
@@ -269,10 +280,11 @@ check('only files with a hash in their name are kept for long', async () => {
 check('pages carry the security headers and no HSTS', async () => {
   for (const path of [
     '/',
-    await hashedFile(),
+    ...(await hashedFiles()),
     '/apps.json',
     '/remotes/ai/mf-manifest.json',
     '/assets/missing.js',
+    '/.well-known/openid-configuration',
   ]) {
     const { headers } = await send(path, { headers: PAGE });
     assert.equal(headers['x-frame-options'], 'DENY', path);
@@ -293,11 +305,15 @@ check('pages carry the security headers and no HSTS', async () => {
 });
 
 check('scripts are compressed', async () => {
-  const { headers } = await send(await hashedFile(), {
-    headers: { 'Accept-Encoding': 'gzip' },
-  });
-  assert.equal(headers['content-encoding'], 'gzip');
-  assert.equal(headers.vary, 'Accept-Encoding');
+  const [script] = await hashedFiles();
+  // 前面再接一层代理时，请求里会有 Via。
+  for (const extra of [{}, { Via: '1.1 front' }]) {
+    const { headers } = await send(script, {
+      headers: { 'Accept-Encoding': 'gzip', ...extra },
+    });
+    assert.equal(headers['content-encoding'], 'gzip');
+    assert.equal(headers.vary, 'Accept-Encoding');
+  }
 });
 
 check('a gateway that comes up later is found', async () => {
@@ -311,6 +327,8 @@ check('API requests go to the gateway, opening a page does not', async () => {
       for (const method of ['GET', 'POST', 'DELETE']) {
         const seen = await json(path, { method });
         assert.deepEqual([seen.method, seen.url], [method, path]);
+        // 没有要求用完就断，和网关的连接接着用。
+        assert.equal(seen.headers.connection, undefined);
       }
       assert.ok(isPage(await send(path, { headers: PAGE })), path);
     }
@@ -385,8 +403,9 @@ check('a stream is passed on piece by piece', async () => {
     headers: { Accept: 'text/event-stream', 'Accept-Encoding': 'gzip' },
   });
   const [response] = await event(request, 'response');
-  // 收到第一段才放行第二段。
+  // 收到第一段才放行第二段。先让它停住，不然放行时到的那一段没有人接。
   const [first] = await event(response, 'data');
+  response.pause();
   assert.equal(first.toString(), 'data: first\n\n');
   await send('/api/check/release?id=stream');
   assert.equal((await read(response)).text, 'data: second\n\n');
@@ -499,19 +518,27 @@ check('a new certificate is used from the next connection on', async () => {
   assert.equal(await served(), fresh);
 });
 
+/** 网关过了一分钟才回的那个请求，趁跑给的命令时等它。 */
+let quiet;
+
 check('a gateway that moved to another address is found again', async () => {
   // 先起第二个再拿掉第一个，两个的地址就一定不同。
   await startGateway('second');
   await docker('rm', '--force', `${id}-first`);
   await answers('second');
+  quiet = send('/api/check/quiet', { patience: 120_000 }).catch((error) => ({
+    error,
+  }));
 });
 
 check('the gateway can be given as an address', async () => {
+  // 它不叫 gateway，照给的地址才找得到。
+  await startGateway('third', 'third');
   const address = await docker(
-    ...['inspect', `${id}-second`, '--format'],
+    ...['inspect', `${id}-third`, '--format'],
     '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',
   );
-  await answers('second', await startWeb('by-address', `${address}:7100`));
+  await answers('third', await startWeb('by-address', `${address}:7100`));
 });
 
 check(
@@ -527,3 +554,8 @@ check(
   },
   { skip: !command.length },
 );
+
+check('an answer that takes more than a minute still arrives', async () => {
+  const { status, error } = await quiet;
+  assert.equal(status, 200, error);
+});

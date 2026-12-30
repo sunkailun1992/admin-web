@@ -1,5 +1,5 @@
 // 核对镜像时顶替网关（scripts/check-image.mjs 把它放进容器里跑）：平常把收到的请求原样报回来；
-// /api/check/ 下面的几个用来看中间那一层有没有把内容攒着、装不装得下长的响应头。
+// /api/check/ 下面的几个用来看中间那一层有没有把内容攒着、装不装得下长的响应头、等不等得了。
 import { createServer } from 'node:http';
 import { hostname } from 'node:os';
 
@@ -33,6 +33,10 @@ const checks = {
   },
   '/api/check/received'({ id, response }) {
     answer(response, { bytes: received.get(id) ?? 0 });
+  },
+  // nginx 缺省等一分钟，过了它才回。
+  '/api/check/quiet'({ response }) {
+    setTimeout(() => answer(response, {}), 65_000);
   },
   // 注销时网关回的地址带着身份令牌，很长。
   '/api/check/logout'({ response }) {
