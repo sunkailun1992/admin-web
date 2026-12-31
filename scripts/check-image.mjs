@@ -5,7 +5,13 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import http from 'node:http';
 import http2 from 'node:http2';
 import https from 'node:https';
@@ -73,6 +79,17 @@ async function until(probe) {
     await pause(200);
   }
 }
+
+/**
+ * 这台机器的网卡，IPv6 地址都查完重了没有。刚起来的容器，它在这边的那块网卡要一两秒才查完；查完那一下 Chromium
+ * 当成换了网络，把 HTTP/2 的连接整条关掉，正在传的请求都断（ERR_NETWORK_CHANGED）。每行第五项是标志，0x40 是还在查；
+ * 不是 Linux 的没有这个文件。
+ */
+const addressesSettled = () =>
+  !existsSync('/proc/net/if_inet6') ||
+  readFileSync('/proc/net/if_inet6', 'utf8')
+    .split('\n')
+    .every((line) => !(parseInt(line.trim().split(/\s+/)[4], 16) & 0x40));
 
 /** 每次都新开连接，证书照常核对。 */
 const connection = (on = port) => ({
@@ -612,6 +629,7 @@ check('the gateway can be given as an address', async () => {
 check(
   'the given command passes against the image',
   async () => {
+    await until(addressesSettled);
     const child = spawn(command[0], command.slice(1), {
       cwd: root,
       stdio: 'inherit',
